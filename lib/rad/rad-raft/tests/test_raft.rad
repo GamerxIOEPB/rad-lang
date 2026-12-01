@@ -1,0 +1,42 @@
+import "../src/lib.rad";
+
+fn main() -> i32 {
+    println("1. Initializing 3-node Raft cluster...");
+    var n1 = RaftNode::new("node-1", 3usize);
+    var n2 = RaftNode::new("node-2", 3usize);
+    var n3 = RaftNode::new("node-3", 3usize);
+
+    println("2. Running leader election...");
+    let vote_req = n1.start_election();
+    let r2 = n2.handle_request_vote(vote_req);
+    let r3 = n3.handle_request_vote(vote_req);
+
+    let won2 = n1.handle_vote_reply(r2);
+    let won3 = n1.handle_vote_reply(r3);
+    if !won2 && !won3 {
+        println("FAIL: node-1 did not win majority election");
+        return 1;
+    }
+
+    println("3. Proposing and replicating log entry...");
+    let idx = n1.propose("SET key1=val1");
+    if idx == 0u64 {
+        println("FAIL: propose returned index 0");
+        return 1;
+    }
+    n1.commit_to(idx);
+    let applied = n1.apply_entries();
+    if applied == 0usize {
+        println("FAIL: expected at least 1 applied entry");
+        return 1;
+    }
+
+    let val = n1.lookup_state("key1");
+    if val.len() == 0usize {
+        println("FAIL: expected committed state for key1");
+        return 1;
+    }
+
+    println("rad-raft tests PASSED");
+    return 0;
+}

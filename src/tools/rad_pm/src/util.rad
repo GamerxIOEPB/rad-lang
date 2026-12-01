@@ -272,3 +272,15 @@ fn has_flag(argc: i32, argv: *raw *raw u8, flag: str) -> bool {
     return false
 }
 
+fn make_tmp_path(prefix: str, ext: str) -> String {
+    let pid_str = int_to_str(getpid())
+    var path = String.new()
+    path.push_str("/tmp/")
+    path.push_str(prefix)
+    path.push_str("_")
+    path.push_str(pid_str.as_ptr() as str)
+    path.push_str(ext)
+    return path
+}
+
+

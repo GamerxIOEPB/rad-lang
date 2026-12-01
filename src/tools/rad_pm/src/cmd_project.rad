@@ -34,13 +34,15 @@ pub fn get_workspace_members() -> Vec<String> {
                                 prefix.push_byte(p_pat[pi])
                                 pi = pi + 1usize
                             }
+                            let ws_find_path = make_tmp_path("rad_ws_find", ".txt")
                             var find_cmd = String.new()
                             find_cmd.push_str("find ")
                             find_cmd.push_str(prefix.as_ptr() as str)
-                            find_cmd.push_str(" -mindepth 1 -maxdepth 1 -type d 2>/dev/null | sort > /tmp/rad_ws_find.txt")
+                            find_cmd.push_str(" -mindepth 1 -maxdepth 1 -type d 2>/dev/null | sort > ")
+                            find_cmd.push_str(ws_find_path.as_ptr() as str)
                             let _s = system(find_cmd.as_ptr() as str)
-                            let flist = read_file_str("/tmp/rad_ws_find.txt")
-                            let _rm = remove("/tmp/rad_ws_find.txt")
+                            let flist = read_file_str(ws_find_path.as_ptr() as str)
+                            let _rm = remove(ws_find_path.as_ptr() as str)
                             let lines = split_source_lines(flist)
                             var li = 0usize
                             while li < lines.len {

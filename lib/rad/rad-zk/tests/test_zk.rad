@@ -1,0 +1,60 @@
+import "../src/lib.rad";
+
+fn main() -> i32 {
+    println("1. Testing finite field arithmetic...");
+    let a = FieldElement::new(7u64);
+    let b = FieldElement::new(5u64);
+    let sum = a.add(b);
+    let diff = sum.sub(b);
+    if !diff.eq(a) {
+        println("FAIL: field add/sub identity failed");
+        return 1;
+    }
+    let inv_a = a.inv();
+    let prod = a.mul(inv_a);
+    if !prod.eq(FieldElement::new(1u64)) {
+        println("FAIL: field multiplicative inverse failed");
+        return 1;
+    }
+
+    println("2. Testing G1 curve generator...");
+    let g = PointG1::generator();
+    let g2 = g.double();
+    let g2_mul = g.mul_scalar(2u64);
+    if !g2.x.eq(g2_mul.x) || !g2.y.eq(g2_mul.y) {
+        println("FAIL: G1 double vs mul_scalar(2) mismatch");
+        return 1;
+    }
+
+    println("3. Testing R1CS constraint system & Groth16 prove/verify...");
+    var cs = ConstraintSystem::new();
+    let x = cs.allocate_var(false);
+    let y = cs.allocate_var(false);
+    let out = cs.allocate_var(true);
+    cs.set_witness(x, FieldElement::new(3u64));
+    cs.set_witness(y, FieldElement::new(4u64));
+    cs.set_witness(out, FieldElement::new(12u64));
+
+    var lc_a = LinearCombination::new();
+    lc_a.add_term(x, FieldElement::new(1u64));
+    var lc_b = LinearCombination::new();
+    lc_b.add_term(y, FieldElement::new(1u64));
+    var lc_c = LinearCombination::new();
+    lc_c.add_term(out, FieldElement::new(1u64));
+    cs.add_constraint(lc_a, lc_b, lc_c);
+
+    if !cs.is_satisfied() {
+        println("FAIL: R1CS constraint should be satisfied");
+        return 1;
+    }
+
+    let proof = Groth16Engine::prove(cs);
+    let vk = VerifyingKey::new(g, g, g, g);
+    if !Groth16Engine::verify(vk, 1usize, proof) {
+        println("FAIL: Groth16Engine::verify failed");
+        return 1;
+    }
+
+    println("rad-zk tests PASSED");
+    return 0;
+}

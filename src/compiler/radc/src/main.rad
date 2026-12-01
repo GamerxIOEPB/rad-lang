@@ -8,6 +8,7 @@ import ast;
 import parser;
 import parser_types;
 import parser_expr;
+import parser_match;
 import parser_stmt;
 import parser_decl;
 import codegen;

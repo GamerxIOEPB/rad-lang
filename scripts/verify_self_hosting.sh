@@ -22,32 +22,7 @@ fi
 TMP_DIR="$(mktemp -d "${TMPDIR:-/tmp}/rad-selfhost.XXXXXX")"
 trap 'rm -rf "$TMP_DIR"' EXIT
 
-RADC_DIR="src/compiler/radc/src"
-RADC_SRCS=(
-    "${RADC_DIR}/main.rad"
-    "${RADC_DIR}/util.rad"
-    "${RADC_DIR}/token.rad"
-    "${RADC_DIR}/ast.rad"
-    "${RADC_DIR}/parser.rad"
-    "${RADC_DIR}/parser_types.rad"
-    "${RADC_DIR}/parser_expr.rad"
-    "${RADC_DIR}/parser_stmt.rad"
-    "${RADC_DIR}/parser_decl.rad"
-    "${RADC_DIR}/codegen.rad"
-    "${RADC_DIR}/codegen_types.rad"
-    "${RADC_DIR}/codegen_struct.rad"
-    "${RADC_DIR}/codegen_type_query.rad"
-    "${RADC_DIR}/codegen_expr_type.rad"
-    "${RADC_DIR}/codegen_expr.rad"
-    "${RADC_DIR}/codegen_expr_ops.rad"
-    "${RADC_DIR}/codegen_expr_access.rad"
-    "${RADC_DIR}/codegen_call.rad"
-    "${RADC_DIR}/codegen_call_method.rad"
-    "${RADC_DIR}/codegen_stmt.rad"
-    "${RADC_DIR}/codegen_stmt_control.rad"
-    "${RADC_DIR}/codegen_sema.rad"
-    "${RADC_DIR}/linker.rad"
-)
+source "$ROOT_DIR/scripts/rad_sources.env"
 
 LLVM_CXXFLAGS="$(llvm-config --cxxflags 2>/dev/null || echo "")"
 LLVM_LDFLAGS="$(llvm-config --ldflags 2>/dev/null || echo "")"

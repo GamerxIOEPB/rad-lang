@@ -103,10 +103,16 @@ fn cmd_doctor(argv0: str) -> i32 {
     println("Optional External C/C++ Interoperability:")
 
     // 6. External C Compiler Discovery & ABI Compatibility Check
-    let c_probe_cmd = "sh -c 'C_COMP=\"${CC:-}\"; [ -z \"$C_COMP\" ] && for c in clang gcc cc; do if command -v $c >/dev/null 2>&1; then C_COMP=$(command -v $c); break; fi; done; if [ -n \"$C_COMP\" ]; then echo \"$C_COMP|$($C_COMP -dumpmachine 2>/dev/null || echo unknown)\" > /tmp/rad_c_info; else rm -f /tmp/rad_c_info; fi'"
-    let _c_stat = system(c_probe_cmd)
-    let c_info = read_file_str("/tmp/rad_c_info")
-    let _rm_c = system("rm -f /tmp/rad_c_info")
+    let c_info_path = make_tmp_path("rad_c_info", ".txt")
+    var c_probe_cmd = String.new()
+    c_probe_cmd.push_str("sh -c 'C_COMP=\"${CC:-}\"; [ -z \"$C_COMP\" ] && for c in clang gcc cc; do if command -v $c >/dev/null 2>&1; then C_COMP=$(command -v $c); break; fi; done; if [ -n \"$C_COMP\" ]; then echo \"$C_COMP|$($C_COMP -dumpmachine 2>/dev/null || echo unknown)\" > ")
+    c_probe_cmd.push_str(c_info_path.as_ptr() as str)
+    c_probe_cmd.push_str("; else rm -f ")
+    c_probe_cmd.push_str(c_info_path.as_ptr() as str)
+    c_probe_cmd.push_str("; fi'")
+    let _c_stat = system(c_probe_cmd.as_ptr() as str)
+    let c_info = read_file_str(c_info_path.as_ptr() as str)
+    let _rm_c = remove(c_info_path.as_ptr() as str)
     if c_info.len() > 0usize {
         var c_msg = String.new()
         c_msg.push_str("  [OK] External C compiler:   ")
@@ -155,10 +161,16 @@ fn cmd_doctor(argv0: str) -> i32 {
     }
 
     // 7. External C++ Compiler Discovery & ABI Compatibility Check
-    let cxx_probe_cmd = "sh -c 'CXX_COMP=\"${CXX:-}\"; [ -z \"$CXX_COMP\" ] && for c in clang++ g++ c++; do if command -v $c >/dev/null 2>&1; then CXX_COMP=$(command -v $c); break; fi; done; if [ -n \"$CXX_COMP\" ]; then echo \"$CXX_COMP|$($CXX_COMP -dumpmachine 2>/dev/null || echo unknown)\" > /tmp/rad_cxx_info; else rm -f /tmp/rad_cxx_info; fi'"
-    let _cxx_stat = system(cxx_probe_cmd)
-    let cxx_info = read_file_str("/tmp/rad_cxx_info")
-    let _rm_cxx = system("rm -f /tmp/rad_cxx_info")
+    let cxx_info_path = make_tmp_path("rad_cxx_info", ".txt")
+    var cxx_probe_cmd = String.new()
+    cxx_probe_cmd.push_str("sh -c 'CXX_COMP=\"${CXX:-}\"; [ -z \"$CXX_COMP\" ] && for c in clang++ g++ c++; do if command -v $c >/dev/null 2>&1; then CXX_COMP=$(command -v $c); break; fi; done; if [ -n \"$CXX_COMP\" ]; then echo \"$CXX_COMP|$($CXX_COMP -dumpmachine 2>/dev/null || echo unknown)\" > ")
+    cxx_probe_cmd.push_str(cxx_info_path.as_ptr() as str)
+    cxx_probe_cmd.push_str("; else rm -f ")
+    cxx_probe_cmd.push_str(cxx_info_path.as_ptr() as str)
+    cxx_probe_cmd.push_str("; fi'")
+    let _cxx_stat = system(cxx_probe_cmd.as_ptr() as str)
+    let cxx_info = read_file_str(cxx_info_path.as_ptr() as str)
+    let _rm_cxx = remove(cxx_info_path.as_ptr() as str)
     if cxx_info.len() > 0usize {
         var cxx_msg = String.new()
         cxx_msg.push_str("  [OK] External C++ compiler: ")

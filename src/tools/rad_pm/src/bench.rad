@@ -487,9 +487,14 @@ pub fn cmd_bench(argc: i32, argv: *raw *raw u8, argv0: str) -> i32 {
 
     // 1. Scan src/ for #[bench] functions
     if file_exists("src") {
-        let _f = system("find src -type f -name '*.rad' > /tmp/rad_src_bench_list.txt 2>/dev/null")
-        let src_flist = read_file_str("/tmp/rad_src_bench_list.txt")
-        let _rm = remove("/tmp/rad_src_bench_list.txt")
+        let src_list_path = make_tmp_path("rad_src_bench_list", ".txt")
+        var find_cmd = String.new()
+        find_cmd.push_str("find src -type f -name '*.rad' > ")
+        find_cmd.push_str(src_list_path.as_ptr() as str)
+        find_cmd.push_str(" 2>/dev/null")
+        let _f = system(find_cmd.as_ptr() as str)
+        let src_flist = read_file_str(src_list_path.as_ptr() as str)
+        let _rm = remove(src_list_path.as_ptr() as str)
         let src_lines = split_source_lines(src_flist)
 
         var fi = 0usize
@@ -504,9 +509,14 @@ pub fn cmd_bench(argc: i32, argv: *raw *raw u8, argv0: str) -> i32 {
 
     // 2. Scan benches/ for #[bench] functions or standalone benchmark files
     if file_exists("benches") {
-        let _bf = system("find benches -type f -name '*.rad' > /tmp/rad_benches_list.txt 2>/dev/null")
-        let b_flist = read_file_str("/tmp/rad_benches_list.txt")
-        let _rmb = remove("/tmp/rad_benches_list.txt")
+        let benches_list_path = make_tmp_path("rad_benches_list", ".txt")
+        var bfind_cmd = String.new()
+        bfind_cmd.push_str("find benches -type f -name '*.rad' > ")
+        bfind_cmd.push_str(benches_list_path.as_ptr() as str)
+        bfind_cmd.push_str(" 2>/dev/null")
+        let _bf = system(bfind_cmd.as_ptr() as str)
+        let b_flist = read_file_str(benches_list_path.as_ptr() as str)
+        let _rmb = remove(benches_list_path.as_ptr() as str)
         let b_lines = split_source_lines(b_flist)
 
         var bi = 0usize

@@ -43,51 +43,12 @@ LLVM_SYSLIBS  ?= -lz -lzstd -lrt -ldl -lm
 TARGET_TRIPLE ?= x86_64-unknown-linux-musl
 SYSROOT       ?= lib/targets/$(TARGET_TRIPLE)
 
-# Source files
+# Source files (loaded from single source of truth scripts/rad_sources.env)
 RADC_DIR  := src/compiler/radc/src
 RADPM_DIR := src/tools/rad_pm/src
 
-RADC_SRCS := \
-    $(RADC_DIR)/main.rad \
-    $(RADC_DIR)/util.rad \
-    $(RADC_DIR)/token.rad \
-    $(RADC_DIR)/ast.rad \
-    $(RADC_DIR)/parser.rad \
-    $(RADC_DIR)/parser_types.rad \
-    $(RADC_DIR)/parser_expr.rad \
-    $(RADC_DIR)/parser_stmt.rad \
-    $(RADC_DIR)/parser_decl.rad \
-    $(RADC_DIR)/codegen.rad \
-    $(RADC_DIR)/codegen_types.rad \
-    $(RADC_DIR)/codegen_struct.rad \
-    $(RADC_DIR)/codegen_type_query.rad \
-    $(RADC_DIR)/codegen_expr_type.rad \
-    $(RADC_DIR)/codegen_expr.rad \
-    $(RADC_DIR)/codegen_expr_ops.rad \
-    $(RADC_DIR)/codegen_expr_access.rad \
-    $(RADC_DIR)/codegen_call.rad \
-    $(RADC_DIR)/codegen_call_method.rad \
-    $(RADC_DIR)/codegen_stmt.rad \
-    $(RADC_DIR)/codegen_stmt_control.rad \
-    $(RADC_DIR)/codegen_sema.rad \
-    $(RADC_DIR)/linker.rad
-
-RAD_SRCS := \
-    $(RADPM_DIR)/util.rad \
-    $(RADPM_DIR)/fmt.rad \
-    $(RADPM_DIR)/lsp_rpc.rad \
-    $(RADPM_DIR)/lsp.rad \
-    $(RADPM_DIR)/toml.rad \
-    $(RADPM_DIR)/cmd_project.rad \
-    $(RADPM_DIR)/pkg_registry.rad \
-    $(RADPM_DIR)/cmd_pkg.rad \
-    $(RADPM_DIR)/cmd_pkg_inspect.rad \
-    $(RADPM_DIR)/cmd_build.rad \
-    $(RADPM_DIR)/cmd_doctor.rad \
-    $(RADPM_DIR)/test.rad \
-    $(RADPM_DIR)/bench.rad \
-    $(RADPM_DIR)/doc.rad \
-    $(RADPM_DIR)/main.rad
+RADC_SRCS := $(shell bash -c 'source scripts/rad_sources.env && echo "$${RADC_SRCS[*]}"')
+RAD_SRCS  := $(shell bash -c 'source scripts/rad_sources.env && echo "$${RADPM_SRCS[*]}"')
 
 # Output binaries
 BIN_DIR := bin

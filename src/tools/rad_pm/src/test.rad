@@ -333,9 +333,14 @@ pub fn cmd_test(argc: i32, argv: *raw *raw u8, argv0: str) -> i32 {
     var unit_displays = Vec.new()
 
     if file_exists("src") {
-        let _f = system("find src -type f -name '*.rad' > /tmp/rad_src_test_list.txt 2>/dev/null")
-        let src_flist = read_file_str("/tmp/rad_src_test_list.txt")
-        let _rm = remove("/tmp/rad_src_test_list.txt")
+        let src_list_path = make_tmp_path("rad_src_test_list", ".txt")
+        var find_cmd = String.new()
+        find_cmd.push_str("find src -type f -name '*.rad' > ")
+        find_cmd.push_str(src_list_path.as_ptr() as str)
+        find_cmd.push_str(" 2>/dev/null")
+        let _f = system(find_cmd.as_ptr() as str)
+        let src_flist = read_file_str(src_list_path.as_ptr() as str)
+        let _rm = remove(src_list_path.as_ptr() as str)
         let src_lines = split_source_lines(src_flist)
 
         var fi = 0usize
@@ -393,9 +398,14 @@ pub fn cmd_test(argc: i32, argv: *raw *raw u8, argv0: str) -> i32 {
     // 2. INTEGRATION TESTS in tests/
     // =========================================================================
     if file_exists("tests") {
-        let _tf = system("find tests -maxdepth 2 -type f -name '*.rad' > /tmp/rad_integ_test_list.txt 2>/dev/null")
-        let integ_flist = read_file_str("/tmp/rad_integ_test_list.txt")
-        let _rm2 = remove("/tmp/rad_integ_test_list.txt")
+        let integ_list_path = make_tmp_path("rad_integ_test_list", ".txt")
+        var tfind_cmd = String.new()
+        tfind_cmd.push_str("find tests -maxdepth 2 -type f -name '*.rad' > ")
+        tfind_cmd.push_str(integ_list_path.as_ptr() as str)
+        tfind_cmd.push_str(" 2>/dev/null")
+        let _tf = system(tfind_cmd.as_ptr() as str)
+        let integ_flist = read_file_str(integ_list_path.as_ptr() as str)
+        let _rm2 = remove(integ_list_path.as_ptr() as str)
         let integ_lines = split_source_lines(integ_flist)
 
         var ti = 0usize
@@ -464,9 +474,14 @@ pub fn cmd_test(argc: i32, argv: *raw *raw u8, argv0: str) -> i32 {
     // 3. DOCUMENTATION TESTS in doc comments (///)
     // =========================================================================
     if file_exists("src") {
-        let _df = system("find src -type f -name '*.rad' > /tmp/rad_doc_test_list.txt 2>/dev/null")
-        let doc_flist = read_file_str("/tmp/rad_doc_test_list.txt")
-        let _rm3 = remove("/tmp/rad_doc_test_list.txt")
+        let doc_list_path = make_tmp_path("rad_doc_test_list", ".txt")
+        var dfind_cmd = String.new()
+        dfind_cmd.push_str("find src -type f -name '*.rad' > ")
+        dfind_cmd.push_str(doc_list_path.as_ptr() as str)
+        dfind_cmd.push_str(" 2>/dev/null")
+        let _df = system(dfind_cmd.as_ptr() as str)
+        let doc_flist = read_file_str(doc_list_path.as_ptr() as str)
+        let _rm3 = remove(doc_list_path.as_ptr() as str)
         let doc_files = split_source_lines(doc_flist)
 
         var doctest_count = 0

@@ -1,0 +1,50 @@
+import "../src/lib.rad";
+
+fn main() -> i32 {
+    println("1. Testing GpuDevice & GpuCommandBuffer...");
+    let dev = GpuDevice::new("rad-sim-gpu");
+    if dev.name.len == 0usize {
+        println("FAIL: device name empty");
+        return 1;
+    }
+    var cmd = GpuCommandBuffer::new();
+    cmd.draw(3u32, 1u32);
+    cmd.dispatch(2u32, 2u32, 1u32);
+    if cmd.count() != 2usize {
+        println("FAIL: expected 2 recorded GPU commands");
+        return 1;
+    }
+
+    println("2. Testing SpirvModule & GpuComputeKernel matmul...");
+    let spirv = SpirvModule::build_gemm_compute();
+    if spirv.word_count() == 0usize {
+        println("FAIL: empty SPIR-V module");
+        return 1;
+    }
+
+    let kernel = GpuComputeKernel::new_gemm();
+    var a: Vec<i64> = Vec.new();
+    a.push(1i64);
+    a.push(2i64);
+    a.push(3i64);
+    a.push(4i64);
+    var b: Vec<i64> = Vec.new();
+    b.push(5i64);
+    b.push(6i64);
+    b.push(7i64);
+    b.push(8i64);
+
+    let c = kernel.dispatch_matmul_i64(2usize, 2usize, 2usize, a, b);
+    if c.len != 4usize {
+        println("FAIL: matmul output length != 4");
+        return 1;
+    }
+    // [1*5+2*7, 1*6+2*8, 3*5+4*7, 3*6+4*8] = [19, 22, 43, 50]
+    if c.ptr[0] != 19i64 || c.ptr[1] != 22i64 || c.ptr[2] != 43i64 || c.ptr[3] != 50i64 {
+        println("FAIL: matmul values incorrect");
+        return 1;
+    }
+
+    println("rad-gpu tests PASSED");
+    return 0;
+}

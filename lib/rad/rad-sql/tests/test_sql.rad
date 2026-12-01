@@ -1,0 +1,53 @@
+import "../src/lib.rad";
+
+fn main() -> i32 {
+    println("1. Opening in-memory SQL database...");
+    let db_opt = Database::open(":memory:");
+    var db = match db_opt {
+        Option.Some(d) => d,
+        Option.None => {
+            println("FAIL: Database::open(:memory:) returned None");
+            return 1;
+        },
+    };
+
+    println("2. Creating table and inserting rows...");
+    if !db.execute("CREATE TABLE users (id INTEGER, name TEXT);") {
+        println("FAIL: CREATE TABLE failed");
+        db.close();
+        return 1;
+    }
+    if !db.execute("INSERT INTO users VALUES (1, 'Alice');") {
+        println("FAIL: INSERT 1 failed");
+        db.close();
+        return 1;
+    }
+    if !db.execute("INSERT INTO users VALUES (2, 'Bob');") {
+        println("FAIL: INSERT 2 failed");
+        db.close();
+        return 1;
+    }
+
+    println("3. Querying rows and checking values...");
+    let rs = db.query("SELECT id, name FROM users ORDER BY id;");
+    if rs.row_count() != 2usize {
+        println("FAIL: expected 2 rows");
+        db.close();
+        return 1;
+    }
+    if rs.get_int(0usize, 0usize) != 1i64 || rs.get_int(1usize, 0usize) != 2i64 {
+        println("FAIL: unexpected id values");
+        db.close();
+        return 1;
+    }
+    let json = rs.to_json();
+    if json.len() == 0usize {
+        println("FAIL: empty JSON result");
+        db.close();
+        return 1;
+    }
+
+    db.close();
+    println("rad-sql tests PASSED");
+    return 0;
+}

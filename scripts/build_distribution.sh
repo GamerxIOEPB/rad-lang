@@ -114,7 +114,9 @@ echo "==> [1/4] Building hermetic musl toolchain binaries..."
 bash "$SCRIPT_DIR/build_musl_compiler.sh"
 
 # 1.2 Compile static-pie rad package manager using the new radc
-"$ROOT_DIR/bin/radc" "$ROOT_DIR/src/tools/rad_pm/src/fmt.rad" "$ROOT_DIR/src/tools/rad_pm/src/lsp.rad" "$ROOT_DIR/src/tools/rad_pm/src/toml.rad" "$ROOT_DIR/src/tools/rad_pm/src/test.rad" "$ROOT_DIR/src/tools/rad_pm/src/bench.rad" "$ROOT_DIR/src/tools/rad_pm/src/doc.rad" "$ROOT_DIR/src/tools/rad_pm/src/main.rad" -o "$ROOT_DIR/bin/rad" -O2
+source "$ROOT_DIR/scripts/rad_sources.env"
+RADPM_FULL_SRCS=("${RADPM_SRCS[@]/#/$ROOT_DIR/}")
+"$ROOT_DIR/bin/radc" "${RADPM_FULL_SRCS[@]}" -o "$ROOT_DIR/bin/rad" -O2
 strip "$ROOT_DIR/bin/rad"
 
 # 1.3 Rigorous ELF verification of core binaries

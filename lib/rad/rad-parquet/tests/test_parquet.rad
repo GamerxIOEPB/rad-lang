@@ -1,0 +1,31 @@
+import "../src/lib.rad";
+
+fn main() -> i32 {
+    println("1. Creating ParquetFile and writing i32 column...");
+    var pq = ParquetFile::new();
+    let scores: [i32; 4] = [10, 20, 30, 40];
+    pq.write_i32_column("score", scores);
+
+    if pq.row_groups.len != 1usize {
+        println("FAIL: expected 1 row group");
+        return 1;
+    }
+    if pq.total_rows != 4u64 {
+        println("FAIL: expected 4 total rows");
+        return 1;
+    }
+
+    println("2. Serializing and validating PAR1 magic bytes...");
+    let bytes = pq.serialize();
+    if bytes.len < 8usize {
+        println("FAIL: serialized parquet too small");
+        return 1;
+    }
+    if !ParquetFile::is_valid_parquet(bytes) {
+        println("FAIL: ParquetFile::is_valid_parquet returned false");
+        return 1;
+    }
+
+    println("rad-parquet tests PASSED");
+    return 0;
+}

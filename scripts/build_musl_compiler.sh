@@ -36,15 +36,8 @@ if [ ! -x "$RADC" ]; then
     fi
 fi
 
-RADC_SRCS=(
-    "$ROOT_DIR/src/compiler/radc/src/main.rad"
-    "$ROOT_DIR/src/compiler/radc/src/util.rad"
-    "$ROOT_DIR/src/compiler/radc/src/token.rad"
-    "$ROOT_DIR/src/compiler/radc/src/ast.rad"
-    "$ROOT_DIR/src/compiler/radc/src/parser.rad"
-    "$ROOT_DIR/src/compiler/radc/src/codegen.rad"
-    "$ROOT_DIR/src/compiler/radc/src/linker.rad"
-)
+source "$ROOT_DIR/scripts/rad_sources.env"
+RADC_SRCS=("${RADC_SRCS[@]/#/$ROOT_DIR/}")
 
 COMPILED=0
 if [ -n "${RADC:-}" ] && [ -x "$RADC" ]; then
