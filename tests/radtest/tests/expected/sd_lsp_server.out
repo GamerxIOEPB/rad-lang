@@ -1,5 +1,5 @@
 --- Rad Language Server Protocol Engine ---
-LSP initialize response generated: 299 bytes
+LSP initialize response generated: 381 bytes
 LSP synchronized documents tracked: 1
 LSP hover query for `fn`: FOUND
 LSP hover query for `defer`: FOUND

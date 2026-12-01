@@ -109,8 +109,10 @@ impl LspEngine {
         var caps = String.from_str("{\"capabilities\":{");
         caps.push_str("\"textDocumentSync\":1,"); // Full/incremental sync
         caps.push_str("\"hoverProvider\":true,");
+        caps.push_str("\"signatureHelpProvider\":{\"triggerCharacters\":[\"(\",\",\"]},");
         caps.push_str("\"completionProvider\":{\"resolveProvider\":false,\"triggerCharacters\":[\".\",\":\"]},");
         caps.push_str("\"definitionProvider\":true,");
+        caps.push_str("\"referencesProvider\":true,");
         caps.push_str("\"renameProvider\":true,");
         caps.push_str("\"documentSymbolProvider\":true,");
         caps.push_str("\"documentFormattingProvider\":true");

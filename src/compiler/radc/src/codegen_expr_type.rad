@@ -1,0 +1,868 @@
+// radc/src/codegen_expr_type.rad - Expression & Function Type Classification Pass
+import util;
+import token;
+import ast;
+import parser;
+
+impl Codegen {
+    fn emit_to_bool_i1(var self, expr_id: usize, reg: i32) -> i32 {
+        let bool_reg = self.alloc_ssa()
+        self.ir.push_str("  %")
+        self.ir.push_str(int_to_str(bool_reg).as_ptr() as str)
+        if self.is_expr_ptr(expr_id) {
+            self.ir.push_str(" = icmp ne ptr %")
+            self.ir.push_str(int_to_str(reg).as_ptr() as str)
+            self.ir.push_str(", null\n")
+        } else if self.is_expr_float(expr_id) {
+            if self.is_expr_f32(expr_id) {
+                self.ir.push_str(" = fcmp one float %")
+                self.ir.push_str(int_to_str(reg).as_ptr() as str)
+                self.ir.push_str(", 0.0\n")
+            } else {
+                self.ir.push_str(" = fcmp one double %")
+                self.ir.push_str(int_to_str(reg).as_ptr() as str)
+                self.ir.push_str(", 0.0\n")
+            }
+        } else {
+            self.ir.push_str(" = icmp ne i64 %")
+            self.ir.push_str(int_to_str(reg).as_ptr() as str)
+            self.ir.push_str(", 0\n")
+        }
+        return bool_reg
+    }
+
+    fn is_expr_float(self, id: usize) -> bool {
+        let ep = self.parser.exprs.ptr
+        let k = ep[id].kind
+        if k == EXPR_FLOAT {
+            return true
+        }
+        if k == EXPR_IDENT {
+            let vname = ep[id].str_val.as_ptr() as str
+            let ty = self.get_var_type(vname)
+            return str_eq(ty, "double") || str_eq(ty, "float")
+        }
+        if k == EXPR_BINARY {
+            let op = ep[id].op
+            if op == TOK_EQEQ || op == TOK_NEQ || op == TOK_LT || op == TOK_LEQ || op == TOK_GT || op == TOK_GEQ || op == TOK_ANDAND || op == TOK_OROR ||
+               op == TOK_AMP || op == TOK_PIPE || op == TOK_CARET || op == TOK_SHL || op == TOK_SHR || op == TOK_PERCENT {
+                return false
+            }
+            return self.is_expr_float(ep[id].left) || self.is_expr_float(ep[id].right)
+        }
+        if k == EXPR_CAST {
+            let tgt = ep[id].target_type.as_ptr() as str
+            return str_eq(tgt, "f64") || str_eq(tgt, "f32")
+        }
+        if k == EXPR_UNARY {
+            return self.is_expr_float(ep[id].left)
+        }
+        if k == EXPR_TRY || k == EXPR_AWAIT {
+            return self.is_expr_float(ep[id].left)
+        }
+        if k == EXPR_FIELD_ACCESS {
+            let fname = ep[id].field_name.as_ptr() as str
+            let fname_p = fname as *raw u8
+            if str_len(fname) > 0usize && fname_p[0] >= 48u8 && fname_p[0] <= 57u8 {
+                let recv_id = ep[id].left
+                let f_idx = parse_int(fname)
+                let elem_ty = self.get_tuple_elem_type(recv_id, f_idx)
+                if str_len(elem_ty) > 0usize {
+                    let lty = self.emit_llvm_type(elem_ty)
+                    return str_eq(lty, "double") || str_eq(lty, "float")
+                }
+                if ep[recv_id].kind == EXPR_TUPLE && (f_idx as usize) < ep[recv_id].args.len {
+                    return self.is_expr_float(ep[recv_id].args.ptr[f_idx as usize])
+                }
+                return false
+            }
+            let recv_id = ep[id].left
+            var s_type = self.get_expr_struct_name(recv_id)
+            if str_len(s_type) == 0usize && ep[recv_id].kind == EXPR_IDENT {
+                s_type = self.get_raw_var_type(ep[recv_id].str_val.as_ptr() as str)
+            }
+            var si = 0usize
+            while si < self.parser.structs.len {
+                let sdef = self.parser.structs.ptr[si]
+                if str_len(s_type) == 0usize || self.match_struct_name(sdef.struct_name.as_ptr() as str, s_type) {
+                    var fi = 0usize
+                    while fi < sdef.field_names.len {
+                        if str_eq(sdef.field_names.ptr[fi].as_ptr() as str, fname) {
+                            let fty = self.get_monomorphized_field_type(sdef, s_type, fi)
+                            return str_eq(fty, "f64") || str_eq(fty, "f32")
+                        }
+                        fi = fi + 1usize
+                    }
+                }
+                si = si + 1usize
+            }
+        }
+        if k == EXPR_INDEX {
+            let left_id = ep[id].left
+            if ep[left_id].kind == EXPR_IDENT {
+                let raw_ty = self.get_raw_var_type(ep[left_id].str_val.as_ptr() as str)
+                if str_ends_with(raw_ty, "f64") || str_ends_with(raw_ty, "f32") {
+                    return true
+                }
+            } else if ep[left_id].kind == EXPR_FIELD_ACCESS {
+                let fname = ep[left_id].field_name.as_ptr() as str
+                let recv_id = ep[left_id].left
+                let s_type = self.get_expr_struct_name(recv_id)
+                var si = 0usize
+                while si < self.parser.structs.len {
+                    let sdef = self.parser.structs.ptr[si]
+                    if str_len(s_type) == 0usize || self.match_struct_name(sdef.struct_name.as_ptr() as str, s_type) {
+                        var fi = 0usize
+                        while fi < sdef.field_names.len {
+                            if str_eq(sdef.field_names.ptr[fi].as_ptr() as str, fname) {
+                                let fty = sdef.field_types.ptr[fi].as_ptr() as str
+                                if str_ends_with(fty, "f64") || str_ends_with(fty, "f32") {
+                                    return true
+                                }
+                            }
+                            fi = fi + 1usize
+                        }
+                    }
+                    si = si + 1usize
+                }
+            }
+        }
+        if k == EXPR_CALL {
+            let callee_id = ep[id].left
+            if ep[callee_id].kind == EXPR_LAMBDA {
+                let rty = self.get_indirect_ret_llvm_type(callee_id, "")
+                return str_eq(rty, "double") || str_eq(rty, "float")
+            }
+            if ep[callee_id].kind == EXPR_IDENT {
+                let fname = ep[callee_id].str_val.as_ptr() as str
+                let raw_var = self.get_raw_var_type(fname)
+                if str_starts_with(raw_var, "fn(") || str_starts_with(raw_var, "closure(") {
+                    let rty = self.get_func_ptr_ret_type(raw_var)
+                    return str_eq(rty, "double") || str_eq(rty, "float")
+                }
+                let rty = self.get_func_ret_type(fname)
+                return str_eq(rty, "double") || str_eq(rty, "float")
+            }
+            if ep[callee_id].kind == EXPR_FIELD_ACCESS {
+                let member = ep[callee_id].field_name.as_ptr() as str
+                let rty = self.get_func_ret_type(member)
+                return str_eq(rty, "double") || str_eq(rty, "float")
+            }
+        }
+        if k == EXPR_METHOD_CALL {
+            let recv_id = ep[id].left
+            let member = ep[id].str_val.as_ptr() as str
+            var raw_ty = self.get_expr_struct_name(recv_id)
+            if str_len(raw_ty) == 0usize && ep[recv_id].kind == EXPR_IDENT {
+                raw_ty = self.get_raw_var_type(ep[recv_id].str_val.as_ptr() as str)
+            }
+            if str_starts_with(raw_ty, "dyn ") {
+                let trait_name = (raw_ty as usize + 4usize) as str
+                var ti = 0usize
+                while ti < self.parser.traits.len {
+                    if str_eq(self.parser.traits.ptr[ti].trait_name.as_ptr() as str, trait_name) {
+                        var mi = 0usize
+                        while mi < self.parser.traits.ptr[ti].methods.len {
+                            if str_eq(self.parser.traits.ptr[ti].methods.ptr[mi].method_name.as_ptr() as str, member) {
+                                let rty = self.parser.traits.ptr[ti].methods.ptr[mi].ret_type.as_ptr() as str
+                                return str_eq(rty, "f64") || str_eq(rty, "f32")
+                            }
+                            mi = mi + 1usize
+                        }
+                    }
+                    ti = ti + 1usize
+                }
+            }
+            if str_len(raw_ty) > 0usize && !str_eq(raw_ty, "String") && !str_eq(raw_ty, "Vec") {
+                var mangled = String.new()
+                mangled.push_str(raw_ty)
+                mangled.push_str("__")
+                mangled.push_str(member)
+                let rty = self.get_func_ret_type(mangled.as_ptr() as str)
+                if str_eq(rty, "double") || str_eq(rty, "float") {
+                    return true
+                }
+            }
+            let rty = self.get_func_ret_type(member)
+            return str_eq(rty, "double") || str_eq(rty, "float")
+        }
+        return false
+    }
+
+    fn is_expr_f32(self, id: usize) -> bool {
+        let ep = self.parser.exprs.ptr
+        let k = ep[id].kind
+        if k == EXPR_IDENT {
+            let vname = ep[id].str_val.as_ptr() as str
+            let ty = self.get_var_type(vname)
+            return str_eq(ty, "float")
+        }
+        if k == EXPR_CAST {
+            let tgt = ep[id].target_type.as_ptr() as str
+            return str_eq(tgt, "f32")
+        }
+        if k == EXPR_CALL {
+            let callee_id = ep[id].left
+            if ep[callee_id].kind == EXPR_LAMBDA {
+                let rty = self.get_indirect_ret_llvm_type(callee_id, "")
+                return str_eq(rty, "float")
+            }
+            if ep[callee_id].kind == EXPR_IDENT {
+                let fname = ep[callee_id].str_val.as_ptr() as str
+                let raw_var = self.get_raw_var_type(fname)
+                if str_starts_with(raw_var, "fn(") || str_starts_with(raw_var, "closure(") {
+                    let rty = self.get_func_ptr_ret_type(raw_var)
+                    return str_eq(rty, "float")
+                }
+                let rty = self.get_func_ret_type(fname)
+                return str_eq(rty, "float")
+            }
+            if ep[callee_id].kind == EXPR_FIELD_ACCESS {
+                let member = ep[callee_id].field_name.as_ptr() as str
+                let rty = self.get_func_ret_type(member)
+                return str_eq(rty, "float")
+            }
+        }
+        if k == EXPR_METHOD_CALL {
+            let recv_id = ep[id].left
+            let member = ep[id].str_val.as_ptr() as str
+            var raw_ty = self.get_expr_struct_name(recv_id)
+            if str_len(raw_ty) == 0usize && ep[recv_id].kind == EXPR_IDENT {
+                raw_ty = self.get_raw_var_type(ep[recv_id].str_val.as_ptr() as str)
+            }
+            if str_starts_with(raw_ty, "dyn ") {
+                let trait_name = (raw_ty as usize + 4usize) as str
+                var ti = 0usize
+                while ti < self.parser.traits.len {
+                    if str_eq(self.parser.traits.ptr[ti].trait_name.as_ptr() as str, trait_name) {
+                        var mi = 0usize
+                        while mi < self.parser.traits.ptr[ti].methods.len {
+                            if str_eq(self.parser.traits.ptr[ti].methods.ptr[mi].method_name.as_ptr() as str, member) {
+                                let rty = self.parser.traits.ptr[ti].methods.ptr[mi].ret_type.as_ptr() as str
+                                return str_eq(rty, "f32")
+                            }
+                            mi = mi + 1usize
+                        }
+                    }
+                    ti = ti + 1usize
+                }
+            }
+            if str_len(raw_ty) > 0usize && !str_eq(raw_ty, "String") && !str_eq(raw_ty, "Vec") {
+                var mangled = String.new()
+                mangled.push_str(raw_ty)
+                mangled.push_str("__")
+                mangled.push_str(member)
+                let rty = self.get_func_ret_type(mangled.as_ptr() as str)
+                if str_eq(rty, "float") {
+                    return true
+                }
+            }
+            let rty = self.get_func_ret_type(member)
+            return str_eq(rty, "float")
+        }
+        return false
+    }
+
+    fn get_raw_func_param_type(self, fname: str, param_idx: usize) -> str {
+        let clean_fn = self.clean_type_name(fname)
+        let resolved = self.resolve_function_name(clean_fn, 0usize)
+        var fi = 0usize
+        while fi < self.parser.functions.len {
+            let fn_s = self.parser.functions.ptr[fi].fn_name.as_ptr() as str
+            if str_eq(fn_s, fname) || str_eq(fn_s, clean_fn) || str_eq(fn_s, resolved) {
+                if param_idx < self.parser.functions.ptr[fi].param_types.len {
+                    return self.parser.functions.ptr[fi].param_types.ptr[param_idx].as_ptr() as str
+                }
+            }
+            fi = fi + 1usize
+        }
+        return ""
+    }
+
+    fn get_func_param_type(self, fname: str, param_idx: usize) -> str {
+        let clean_fn = self.clean_type_name(fname)
+        let resolved = self.resolve_function_name(clean_fn, 0usize)
+        var fi = 0usize
+        while fi < self.parser.functions.len {
+            let fn_s = self.parser.functions.ptr[fi].fn_name.as_ptr() as str
+            if str_eq(fn_s, fname) || str_eq(fn_s, clean_fn) || str_eq(fn_s, resolved) {
+                if param_idx < self.parser.functions.ptr[fi].param_types.len {
+                    return self.emit_llvm_type(self.parser.functions.ptr[fi].param_types.ptr[param_idx].as_ptr() as str)
+                }
+            }
+            fi = fi + 1usize
+        }
+        if str_eq(fname, "__rad_is_some") || str_eq(fname, "__rad_get_val") || str_starts_with(fname, "Option__") || str_starts_with(fname, "Result__") {
+            if param_idx == 0usize { return "ptr" }
+        }
+        if str_eq(fname, "ptr_read") || str_eq(fname, "ptr_write") || str_eq(fname, "read_volatile") || str_eq(fname, "write_volatile") || str_eq(fname, "is_null") || str_eq(fname, "offset") || str_eq(fname, "offset_var") {
+            if param_idx == 0usize { return "ptr" }
+            return "i64"
+        }
+        if str_eq(fname, "atomic_swap_i32") {
+            if param_idx == 0usize { return "ptr" }
+            return "i32"
+        }
+        if str_eq(fname, "atomic_swap_i64") {
+            if param_idx == 0usize { return "ptr" }
+            return "i64"
+        }
+        if str_eq(fname, "size_of_val") {
+            return "i64"
+        }
+        if str_eq(fname, "len") || str_eq(fname, "is_empty") || str_eq(fname, "capacity") || str_eq(fname, "clear") || str_eq(fname, "reverse") || str_eq(fname, "drop") || str_eq(fname, "push") || str_eq(fname, "push_byte") || str_eq(fname, "push_str") || str_eq(fname, "pop") || str_eq(fname, "as_ptr") || str_eq(fname, "for_each") || str_eq(fname, "map") || str_eq(fname, "filter") {
+            if param_idx == 0usize { return "ptr" }
+        }
+        if str_eq(fname, "parse_int") || str_eq(fname, "String__to_int") || str_eq(fname, "String__parse_int") || str_eq(fname, "to_int") {
+            if param_idx == 0usize { return "ptr" }
+        }
+        if str_eq(fname, "puts") || str_eq(fname, "println") || str_eq(fname, "print") || str_eq(fname, "system") || str_eq(fname, "free") || str_eq(fname, "fclose") || str_eq(fname, "ftell") || str_eq(fname, "getenv") || (str_eq(fname, "printf") && param_idx == 0usize) || str_eq(fname, "atexit") || str_eq(fname, "panic") || str_eq(fname, "__rad_register_panic_hook") {
+            return "ptr"
+        }
+        if str_eq(fname, "fopen") {
+            return "ptr"
+        }
+        if str_eq(fname, "fread") || str_eq(fname, "fwrite") {
+            if param_idx == 0usize || param_idx == 3usize { return "ptr" }
+            return "i64"
+        }
+        if str_eq(fname, "fseek") {
+            if param_idx == 0usize { return "ptr" }
+            if param_idx == 1usize { return "i64" }
+            return "i32"
+        }
+        if str_eq(fname, "malloc") {
+            return "i64"
+        }
+        if str_eq(fname, "realloc") {
+            if param_idx == 0usize { return "ptr" }
+            return "i64"
+        }
+        if str_starts_with(fname, "syscall") {
+            return "i64"
+        }
+        return "i64"
+    }
+
+    fn get_raw_func_ret_type(self, fname: str) -> str {
+        if str_starts_with(fname, "syscall") {
+            return "i64"
+        }
+        let clean_fn = self.clean_type_name(fname)
+        let resolved = self.resolve_function_name(clean_fn, 0usize)
+        var fi = 0usize
+        while fi < self.parser.functions.len {
+            let fn_s = self.parser.functions.ptr[fi].fn_name.as_ptr() as str
+            if str_eq(fn_s, fname) || str_eq(fn_s, clean_fn) || str_eq(fn_s, resolved) {
+                let rty = self.parser.functions.ptr[fi].ret_type.as_ptr() as str
+                if str_contains(fname, "<") {
+                    let turboty = self.extract_type_arg(fname)
+                    if str_len(turboty) > 0usize && (str_eq(rty, "T") || str_eq(rty, "U") || str_eq(rty, "V")) {
+                        return turboty
+                    }
+                }
+                return rty
+            }
+            fi = fi + 1usize
+        }
+        return ""
+    }
+
+    fn get_func_ret_type(self, fname: str) -> str {
+        if str_starts_with(fname, "syscall") {
+            return "i64"
+        }
+        let clean_fn = self.clean_type_name(fname)
+        let resolved = self.resolve_function_name(clean_fn, 0usize)
+        var fi = 0usize
+        while fi < self.parser.functions.len {
+            let fn_s = self.parser.functions.ptr[fi].fn_name.as_ptr() as str
+            if str_eq(fn_s, fname) || str_eq(fn_s, clean_fn) || str_eq(fn_s, resolved) {
+                let rty = self.parser.functions.ptr[fi].ret_type.as_ptr() as str
+                if str_contains(fname, "<") {
+                    let turboty = self.extract_type_arg(fname)
+                    if str_len(turboty) > 0usize && (str_eq(rty, "T") || str_eq(rty, "U") || str_eq(rty, "V")) {
+                        return self.emit_llvm_type(turboty)
+                    }
+                }
+                return self.emit_llvm_type(rty)
+            }
+            fi = fi + 1usize
+        }
+        if str_eq(fname, "parse_int") || str_eq(fname, "String__to_int") || str_eq(fname, "String__parse_int") || str_eq(fname, "to_int") {
+            return "i64"
+        }
+        if str_eq(fname, "malloc") || str_eq(fname, "realloc") || str_eq(fname, "fopen") || str_eq(fname, "getenv") || str_eq(fname, "input") || str_eq(fname, "__rad_get_terminal_guard") || str_eq(fname, "null") || str_eq(fname, "null_var") || str_eq(fname, "offset") || str_eq(fname, "offset_var") || str_eq(fname, "map") || str_eq(fname, "Vec__map") || str_eq(fname, "filter") || str_eq(fname, "Vec__filter") || str_eq(fname, "Some") || str_eq(fname, "None") || str_eq(fname, "Ok") || str_eq(fname, "Err") || str_eq(fname, "get") || str_eq(fname, "Vec__get") || str_eq(fname, "pop") || str_eq(fname, "Vec__pop") || str_eq(fname, "as_ptr") || str_eq(fname, "new") || str_eq(fname, "from_str") {
+            return "ptr"
+        }
+        if str_eq(fname, "is_null") || str_eq(fname, "atomic_swap_i32") {
+            return "i32"
+        }
+        if str_eq(fname, "__rad_is_some") || str_eq(fname, "__rad_get_val") || str_eq(fname, "ptr_read") || str_eq(fname, "read_volatile") || str_eq(fname, "size_of_val") || str_eq(fname, "size_of") || str_eq(fname, "atomic_swap_i64") || str_eq(fname, "len") || str_eq(fname, "capacity") || str_eq(fname, "is_empty") {
+            return "i64"
+        }
+        if str_starts_with(fname, "__rad_") || str_eq(fname, "panic") || str_eq(fname, "eprintln") || str_eq(fname, "ptr_write") || str_eq(fname, "write_volatile") || str_eq(fname, "for_each") || str_eq(fname, "Vec__for_each") || str_eq(fname, "clear") || str_eq(fname, "drop") || str_eq(fname, "reverse") || str_eq(fname, "push") || str_eq(fname, "push_byte") || str_eq(fname, "push_str") {
+            return "void"
+        }
+        if str_eq(fname, "atexit") {
+            return "i32"
+        }
+        if str_eq(fname, "fread") || str_eq(fname, "fwrite") || str_eq(fname, "ftell") {
+            return "i64"
+        }
+        if str_eq(fname, "main") || str_eq(fname, "rad_test_main") || str_eq(fname, "println") || str_eq(fname, "print") || str_eq(fname, "puts") || str_eq(fname, "system") || str_eq(fname, "fclose") || str_eq(fname, "printf") || str_eq(fname, "remove") {
+            return "i32"
+        }
+        return "i64"
+    }
+
+    fn is_expr_ptr(self, id: usize) -> bool {
+        let ep = self.parser.exprs.ptr
+        let k = ep[id].kind
+        if k == EXPR_ARRAY_LITERAL || k == EXPR_TUPLE || k == EXPR_FSTRING || k == EXPR_LAMBDA {
+            return true
+        }
+        if k == EXPR_STR {
+            return true
+        }
+        if k == EXPR_IDENT {
+            let vname = ep[id].str_val.as_ptr() as str
+            if str_eq(vname, "None") || str_eq(vname, "Option::None") {
+                return true
+            }
+            var is_alloc = false
+            var ai = 0usize
+            while ai < self.allocated_vars.len {
+                if str_eq(self.allocated_vars.ptr[ai].as_ptr() as str, vname) {
+                    is_alloc = true
+                    break
+                }
+                ai = ai + 1usize
+            }
+            if is_alloc {
+                return str_eq(self.get_var_type(vname), "ptr")
+            }
+            let resolved_vname = self.resolve_function_name(vname, 0usize)
+            var fi = 0usize
+            while fi < self.parser.functions.len {
+                let fn_s = self.parser.functions.ptr[fi].fn_name.as_ptr() as str
+                if str_eq(fn_s, vname) || str_eq(fn_s, resolved_vname) {
+                    return true
+                }
+                fi = fi + 1usize
+            }
+            if str_starts_with(vname, "__rad_") {
+                return true
+            }
+            return false
+        }
+        if k == EXPR_UNARY && ep[id].op == TOK_AMP {
+            return true
+        }
+        if k == EXPR_CAST {
+            let target_ty = self.emit_llvm_type(ep[id].target_type.as_ptr() as str)
+            return str_eq(target_ty, "ptr")
+        }
+        if k == EXPR_TRY {
+            let left_id = ep[id].left
+            var inner_ty = self.get_expr_struct_name(left_id)
+            if str_len(inner_ty) == 0usize && ep[left_id].kind == EXPR_IDENT {
+                inner_ty = self.get_raw_var_type(ep[left_id].str_val.as_ptr() as str)
+            }
+            if str_starts_with(inner_ty, "Option<") {
+                let plen = str_len(inner_ty)
+                if plen > 8usize {
+                    var inner = String.new()
+                    let cp = inner_ty as *raw u8
+                    var ci = 7usize
+                    while ci < plen && cp[ci] != 62u8 {
+                        inner.push_byte(cp[ci])
+                        ci = ci + 1usize
+                    }
+                    inner.push_byte(0u8)
+                    let elem_t = inner.as_ptr() as str
+                    return str_eq(self.emit_llvm_type(elem_t), "ptr")
+                }
+            }
+            if str_starts_with(inner_ty, "Result<") {
+                let plen = str_len(inner_ty)
+                if plen > 8usize {
+                    var inner = String.new()
+                    let cp = inner_ty as *raw u8
+                    var ci = 7usize
+                    while ci < plen && cp[ci] != 44u8 && cp[ci] != 62u8 {
+                        inner.push_byte(cp[ci])
+                        ci = ci + 1usize
+                    }
+                    inner.push_byte(0u8)
+                    let elem_t = inner.as_ptr() as str
+                    return str_eq(self.emit_llvm_type(elem_t), "ptr")
+                }
+            }
+            return false
+        }
+        if k == EXPR_AWAIT {
+            return self.is_expr_ptr(ep[id].left)
+        }
+        if k == EXPR_CALL {
+            let callee_id = ep[id].left
+            if ep[callee_id].kind == EXPR_LAMBDA {
+                let rty = self.get_indirect_ret_llvm_type(callee_id, "")
+                return str_eq(rty, "ptr")
+            }
+            if ep[callee_id].kind == EXPR_IDENT {
+                let fname = ep[callee_id].str_val.as_ptr() as str
+                if self.is_struct_name(fname) {
+                    return true
+                }
+                let turbofish_ty = ep[callee_id].target_type.as_ptr() as str
+                if str_len(turbofish_ty) > 0usize {
+                    let clean_t = self.clean_type_name(turbofish_ty)
+                    let lt = self.emit_llvm_type(clean_t)
+                    if str_eq(lt, "ptr") {
+                        return true
+                    }
+                }
+                if str_eq(self.get_func_ret_type(fname), "ptr") {
+                    return true
+                }
+                let raw_var = self.get_raw_var_type(fname)
+                if str_len(raw_var) > 0usize && str_contains(raw_var, "->") {
+                    let rty = self.get_func_ptr_ret_type(raw_var)
+                    return str_eq(rty, "ptr")
+                }
+            }
+            if ep[callee_id].kind == EXPR_FIELD_ACCESS {
+                let recv_id = ep[callee_id].left
+                let type_s = ep[recv_id].str_val.as_ptr() as str
+                let member_s = ep[callee_id].field_name.as_ptr() as str
+                var full_name = String.new()
+                full_name.push_str(type_s)
+                full_name.push_str("__")
+                full_name.push_str(member_s)
+                if str_eq(self.get_func_ret_type(full_name.as_ptr() as str), "ptr") {
+                    return true
+                }
+                if str_eq(self.get_func_ret_type(member_s), "ptr") {
+                    return true
+                }
+            }
+        }
+        if k == EXPR_METHOD_CALL {
+            let recv_id = ep[id].left
+            let member = ep[id].str_val.as_ptr() as str
+            let clean_m = self.clean_type_name(member)
+            if str_eq(clean_m, "as_ptr") || str_eq(clean_m, "new") || str_eq(clean_m, "from_str") || str_eq(clean_m, "as_str") || str_eq(clean_m, "to_string") {
+                return true
+            }
+            if str_contains(member, "<") {
+                let turbofish_ty = self.extract_type_arg(member)
+                if str_len(turbofish_ty) > 0usize {
+                    let clean_t = self.clean_type_name(turbofish_ty)
+                    let lt = self.emit_llvm_type(clean_t)
+                    if str_eq(lt, "ptr") {
+                        return true
+                    }
+                }
+            }
+            var is_static = false
+            if ep[recv_id].kind == EXPR_IDENT {
+                let p_recv: *raw u8 = ep[recv_id].str_val.as_ptr()
+                if (p_recv as usize) != 0usize && (p_recv[0usize] >= 65u8 && p_recv[0usize] <= 90u8) {
+                    is_static = true
+                } else {
+                    let vname = ep[recv_id].str_val.as_ptr() as str
+                    let is_var = str_len(self.get_raw_var_type(vname)) > 0usize
+                    if !is_var {
+                        is_static = true
+                    }
+                }
+            }
+            if is_static {
+                let type_s = ep[recv_id].str_val.as_ptr() as str
+                var mangled = String.new()
+                mangled.push_str(type_s)
+                mangled.push_str("__")
+                mangled.push_str(clean_m)
+                if str_eq(self.get_func_ret_type(mangled.as_ptr() as str), "ptr") {
+                    return true
+                }
+            }
+            if !is_static {
+                var raw_ty = self.get_expr_struct_name(recv_id)
+                if str_len(raw_ty) == 0usize && ep[recv_id].kind == EXPR_IDENT {
+                    raw_ty = self.get_raw_var_type(ep[recv_id].str_val.as_ptr() as str)
+                }
+                if str_starts_with(raw_ty, "dyn ") {
+                    let trait_name = (raw_ty as usize + 4usize) as str
+                    var ti = 0usize
+                    while ti < self.parser.traits.len {
+                        if str_eq(self.parser.traits.ptr[ti].trait_name.as_ptr() as str, trait_name) {
+                            var mi = 0usize
+                            while mi < self.parser.traits.ptr[ti].methods.len {
+                                if str_eq(self.parser.traits.ptr[ti].methods.ptr[mi].method_name.as_ptr() as str, clean_m) {
+                                    let rty = self.parser.traits.ptr[ti].methods.ptr[mi].ret_type.as_ptr() as str
+                                    let lty = self.emit_llvm_type(rty)
+                                    return str_eq(lty, "ptr")
+                                }
+                                mi = mi + 1usize
+                            }
+                        }
+                        ti = ti + 1usize
+                    }
+                }
+                if str_len(raw_ty) > 0usize {
+                    let base_ty = self.clean_type_name(raw_ty)
+                    if str_eq(base_ty, "Vec") && (str_eq(clean_m, "map") || str_eq(clean_m, "filter") || str_eq(clean_m, "get") || str_eq(clean_m, "pop")) {
+                        return true
+                    }
+                    if str_eq(base_ty, "Vec") && str_eq(clean_m, "for_each") {
+                        return false
+                    }
+                    var mangled = String.new()
+                    mangled.push_str(base_ty)
+                    mangled.push_str("__")
+                    mangled.push_str(clean_m)
+                    var found_m = false
+                    var fi = 0usize
+                    while fi < self.parser.functions.len {
+                        if str_eq(self.parser.functions.ptr[fi].fn_name.as_ptr() as str, mangled.as_ptr() as str) {
+                            found_m = true
+                            break
+                        }
+                        fi = fi + 1usize
+                    }
+                    if found_m {
+                        let ret_ty = self.get_func_ret_type(mangled.as_ptr() as str)
+                        if str_len(ret_ty) > 0usize && !str_eq(ret_ty, "void") {
+                            return str_eq(ret_ty, "ptr")
+                        }
+                    }
+                }
+            }
+            if str_eq(self.get_func_ret_type(clean_m), "ptr") {
+                return true
+            }
+            var fi = 0usize
+            while fi < self.parser.functions.len {
+                let fn_str = self.parser.functions.ptr[fi].fn_name.as_ptr() as str
+                if str_ends_with(fn_str, clean_m) {
+                    let flen = str_len(fn_str)
+                    let mlen = str_len(clean_m)
+                    if flen > mlen + 2usize {
+                        let p = fn_str as *raw u8
+                        if p[flen - mlen - 1usize] == 95u8 && p[flen - mlen - 2usize] == 95u8 {
+                            if str_eq(self.get_func_ret_type(fn_str), "ptr") {
+                                return true
+                            }
+                        }
+                    }
+                }
+                fi = fi + 1usize
+            }
+        }
+        if k == EXPR_FIELD_ACCESS {
+            let recv_id = ep[id].left
+            let fname = ep[id].field_name.as_ptr() as str
+            if ep[recv_id].kind == EXPR_IDENT {
+                let rec_name = ep[recv_id].str_val.as_ptr() as str
+                if str_eq(rec_name, "Option") && str_eq(fname, "None") {
+                    return true
+                }
+            }
+            if str_eq(fname, "ptr") {
+                return true
+            }
+            let fname_p = fname as *raw u8
+            if str_len(fname) > 0usize && fname_p[0] >= 48u8 && fname_p[0] <= 57u8 {
+                let recv_id = ep[id].left
+                let f_idx = parse_int(fname)
+                let elem_ty = self.get_tuple_elem_type(recv_id, f_idx)
+                if str_len(elem_ty) > 0usize {
+                    let lty = self.emit_llvm_type(elem_ty)
+                    return str_eq(lty, "ptr") || str_eq(elem_ty, "str") || str_eq(elem_ty, "String")
+                }
+                if ep[recv_id].kind == EXPR_TUPLE && (f_idx as usize) < ep[recv_id].args.len {
+                    return self.is_expr_ptr(ep[recv_id].args.ptr[f_idx as usize])
+                }
+                return false
+            }
+            let recv_id = ep[id].left
+            var s_type = self.get_expr_struct_name(recv_id)
+            if str_len(s_type) == 0usize && ep[recv_id].kind == EXPR_IDENT {
+                s_type = self.get_raw_var_type(ep[recv_id].str_val.as_ptr() as str)
+            }
+            var si = 0usize
+            while si < self.parser.structs.len {
+                let sdef = self.parser.structs.ptr[si]
+                if str_len(s_type) == 0usize || str_starts_with(s_type, "*") || self.match_struct_name(sdef.struct_name.as_ptr() as str, s_type) {
+                    var fi = 0usize
+                    while fi < sdef.field_names.len {
+                        if str_eq(sdef.field_names.ptr[fi].as_ptr() as str, fname) {
+                            let fty = self.get_monomorphized_field_type(sdef, s_type, fi)
+                            let lty = self.emit_llvm_type(fty)
+                            return str_eq(lty, "ptr") || str_eq(fty, "str") || str_eq(fty, "String") || str_starts_with(fty, "*raw")
+                        }
+                        fi = fi + 1usize
+                    }
+                }
+                si = si + 1usize
+            }
+        }
+        if k == EXPR_INDEX {
+            let left_id = ep[id].left
+            if ep[left_id].kind == EXPR_IDENT {
+                let raw_ty = self.get_raw_var_type(ep[left_id].str_val.as_ptr() as str)
+                if str_starts_with(raw_ty, "*raw *raw") || str_starts_with(raw_ty, "**") {
+                    return true
+                }
+            }
+        }
+        return false
+    }
+
+    fn is_expr_string_obj(self, expr_id: usize) -> bool {
+        let ep = self.parser.exprs.ptr
+        let k = ep[expr_id].kind
+        if k == EXPR_FSTRING {
+            return true
+        }
+        if k == EXPR_AWAIT {
+            return self.is_expr_string_obj(ep[expr_id].left)
+        }
+        if k == EXPR_IDENT {
+            let vname = ep[expr_id].str_val.as_ptr() as str
+            let raw_ty = self.get_raw_var_type(vname)
+            return str_eq(raw_ty, "String")
+        }
+        if k == EXPR_CALL {
+            let callee = ep[expr_id].left
+            if ep[callee].kind == EXPR_IDENT {
+                let cname = ep[callee].str_val.as_ptr() as str
+                if str_eq(cname, "input") {
+                    return true
+                }
+            }
+        }
+        if k == EXPR_METHOD_CALL {
+            let mname = ep[expr_id].str_val.as_ptr() as str
+            if str_eq(mname, "new") || str_eq(mname, "from_str") {
+                let recv = ep[expr_id].left
+                if ep[recv].kind == EXPR_IDENT {
+                    let rname = ep[recv].str_val.as_ptr() as str
+                    if str_eq(rname, "String") {
+                        return true
+                    }
+                }
+            }
+            let st_nm = self.get_expr_struct_name(expr_id)
+            if str_eq(st_nm, "String") {
+                return true
+            }
+        }
+        if k == EXPR_FIELD_ACCESS {
+            let recv_id = ep[expr_id].left
+            let fname = ep[expr_id].field_name.as_ptr() as str
+            if ep[recv_id].kind == EXPR_IDENT {
+                let s_type = self.get_raw_var_type(ep[recv_id].str_val.as_ptr() as str)
+                var si = 0usize
+                while si < self.parser.structs.len {
+                    let sdef = self.parser.structs.ptr[si]
+                    if str_len(s_type) == 0usize || str_starts_with(s_type, "*") || self.match_struct_name(sdef.struct_name.as_ptr() as str, s_type) {
+                        var fi = 0usize
+                        while fi < sdef.field_names.len {
+                            if str_eq(sdef.field_names.ptr[fi].as_ptr() as str, fname) {
+                                let fty = sdef.field_types.ptr[fi].as_ptr() as str
+                                return str_eq(fty, "String")
+                            }
+                            fi = fi + 1usize
+                        }
+                    }
+                    si = si + 1usize
+                }
+            }
+        }
+        return false
+    }
+
+    fn is_expr_str_type(self, expr_id: usize) -> bool {
+        if expr_id == 0usize || expr_id >= self.parser.exprs.len {
+            return false
+        }
+        let ep = self.parser.exprs.ptr
+        let k = ep[expr_id].kind
+        if k == EXPR_STR {
+            return true
+        }
+        if k == EXPR_IDENT {
+            let vname = ep[expr_id].str_val.as_ptr() as str
+            let raw_ty = self.get_raw_var_type(vname)
+            return str_eq(raw_ty, "str")
+        }
+        if k == EXPR_CAST {
+            let tgt = ep[expr_id].target_type.as_ptr() as str
+            return str_eq(tgt, "str")
+        }
+        if k == EXPR_METHOD_CALL {
+            let mname = ep[expr_id].str_val.as_ptr() as str
+            let clean_m = self.clean_type_name(mname)
+            return str_eq(clean_m, "as_str") || str_eq(clean_m, "to_str")
+        }
+        return false
+    }
+
+    fn get_expr_type_name(self, expr_id: usize) -> str {
+        if expr_id == 0usize || expr_id >= self.parser.exprs.len {
+            return "unknown"
+        }
+        let ep = self.parser.exprs.ptr
+        let k = ep[expr_id].kind
+        if self.is_expr_float(expr_id) {
+            if self.is_expr_f32(expr_id) {
+                return "f32"
+            }
+            return "f64"
+        }
+        if self.is_expr_string_obj(expr_id) {
+            return "String"
+        }
+        if k == EXPR_STR {
+            return "str"
+        }
+        if k == EXPR_BOOL {
+            return "bool"
+        }
+        if k == EXPR_INT {
+            return "i64"
+        }
+        if k == EXPR_IDENT {
+            let vname = ep[expr_id].str_val.as_ptr() as str
+            let raw = self.get_raw_var_type(vname)
+            if str_len(raw) > 0usize {
+                return raw
+            }
+        }
+        if k == EXPR_CALL {
+            let callee = ep[expr_id].left
+            if ep[callee].kind == EXPR_IDENT {
+                let cname = ep[callee].str_val.as_ptr() as str
+                if str_eq(cname, "input") {
+                    return "String"
+                }
+                let raw_r = self.get_func_ret_type(cname)
+                if str_len(raw_r) > 0usize && !str_eq(raw_r, "ptr") {
+                    return raw_r
+                }
+            }
+        }
+        let s_ty = self.get_expr_struct_name(expr_id)
+        if str_len(s_ty) > 0usize {
+            return s_ty
+        }
+        if self.is_expr_ptr(expr_id) {
+            return "ptr"
+        }
+        return "i64"
+    }
+
+}

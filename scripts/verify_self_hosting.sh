@@ -9,6 +9,10 @@ set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT_DIR"
 
+if [[ "${RAD_MEM_SCOPED:-0}" != "1" && "${RAD_TEST_NO_LIMIT:-0}" != "1" && -x "$ROOT_DIR/scripts/run_with_mem_limit.sh" ]]; then
+    exec "$ROOT_DIR/scripts/run_with_mem_limit.sh" bash "$0" "$@"
+fi
+
 RADC="${RADC:-$ROOT_DIR/bin/radc}"
 if [[ ! -x "$RADC" ]]; then
     echo "error: radc binary not found at $RADC" >&2
@@ -33,6 +37,7 @@ RADC_SRCS=(
     "${RADC_DIR}/codegen_types.rad"
     "${RADC_DIR}/codegen_struct.rad"
     "${RADC_DIR}/codegen_type_query.rad"
+    "${RADC_DIR}/codegen_expr_type.rad"
     "${RADC_DIR}/codegen_expr.rad"
     "${RADC_DIR}/codegen_expr_ops.rad"
     "${RADC_DIR}/codegen_expr_access.rad"

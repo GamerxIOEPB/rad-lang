@@ -14,6 +14,7 @@ import codegen;
 import codegen_types;
 import codegen_struct;
 import codegen_type_query;
+import codegen_expr_type;
 import codegen_expr;
 import codegen_expr_ops;
 import codegen_expr_access;

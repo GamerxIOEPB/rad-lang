@@ -225,10 +225,15 @@ if ! command -v valgrind >/dev/null 2>&1; then
         echo "  [SKIP] Valgrind not installed (set REQUIRE_VALGRIND=1 in CI)"
     fi
 else
+    MEM_AVAIL_MB="$(awk '/^MemAvailable:/ {print int($2/1024)}' /proc/meminfo 2>/dev/null || echo 4096)"
+    VG_ORIGIN_FLAGS=("--track-origins=yes")
+    if [[ "${REQUIRE_VALGRIND:-0}" != "1" && "$MEM_AVAIL_MB" -lt 3072 ]]; then
+        VG_ORIGIN_FLAGS=()
+    fi
     for program in "${INTEGRATION_BINS[@]}"; do
         name="$(basename "$program")"
         set +e
-        valgrind --quiet --track-origins=yes --error-exitcode=99 \
+        valgrind --quiet "${VG_ORIGIN_FLAGS[@]}" --error-exitcode=99 \
             --leak-check=full --errors-for-leak-kinds=definite,indirect \
             "$program" >"$TMP_DIR/valgrind-$name.log" 2>&1
         status=$?
@@ -244,7 +249,7 @@ else
 
     if [[ -x "$MEMORY_BIN" ]]; then
         set +e
-        valgrind --quiet --track-origins=yes --error-exitcode=99 \
+        valgrind --quiet "${VG_ORIGIN_FLAGS[@]}" --error-exitcode=99 \
             --leak-check=full --errors-for-leak-kinds=definite,indirect \
             "$MEMORY_BIN" >"$TMP_DIR/valgrind-memory_safety.log" 2>&1
         memory_status=$?
@@ -264,8 +269,12 @@ else
     UAF_BIN="$TMP_DIR/use_after_free"
     if "$RADC" -g -O0 tests/quality/use_after_free.rad -o "$UAF_BIN" >"$TMP_DIR/uaf.compile.log" 2>&1; then
         set +e
-        valgrind --quiet --track-origins=yes --error-exitcode=99 --leak-check=no \
-            "$UAF_BIN" >"$TMP_DIR/uaf.log" 2>&1
+        (
+            cd "$TMP_DIR"
+            ulimit -c 0
+            valgrind --quiet --track-origins=yes --error-exitcode=99 --leak-check=no \
+                "$UAF_BIN" >"$TMP_DIR/uaf.log" 2>&1
+        )
         uaf_status=$?
         set -e
         if [[ "$uaf_status" -ne 0 ]] && grep -Eiq 'Invalid read of size|use-after-free' "$TMP_DIR/uaf.log"; then

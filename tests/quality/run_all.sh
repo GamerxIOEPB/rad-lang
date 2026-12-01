@@ -4,6 +4,10 @@ set -uo pipefail
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 cd "$ROOT_DIR"
 
+if [[ "${RAD_MEM_SCOPED:-0}" != "1" && "${RAD_TEST_NO_LIMIT:-0}" != "1" && -x "$ROOT_DIR/scripts/run_with_mem_limit.sh" ]]; then
+    exec "$ROOT_DIR/scripts/run_with_mem_limit.sh" bash "$0" "$@"
+fi
+
 RADC="${RADC:-$ROOT_DIR/bin/radc}"
 RAD="${RAD:-$ROOT_DIR/bin/rad}"
 if [[ ! -x "$RADC" ]]; then

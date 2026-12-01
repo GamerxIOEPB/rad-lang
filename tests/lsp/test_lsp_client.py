@@ -70,6 +70,7 @@ def main():
         capabilities = init_resp.get("result", {}).get("capabilities", {})
         assert capabilities.get("textDocumentSync") == 1, "textDocumentSync capability missing"
         assert capabilities.get("hoverProvider") is True, "hoverProvider missing"
+        assert "signatureHelpProvider" in capabilities, "signatureHelpProvider missing"
         assert capabilities.get("definitionProvider") is True, "definitionProvider missing"
         assert capabilities.get("referencesProvider") is True, "referencesProvider missing"
         assert capabilities.get("documentSymbolProvider") is True, "documentSymbolProvider missing"
@@ -365,11 +366,32 @@ def main():
             assert "compute_sum" in qcomp_labels and "compute_sum_extra" in qcomp_labels
             print("    [✓] Qualified `helper::` `textDocument/completion` returned module symbols")
 
+            # 8g. Cross-file `textDocument/signatureHelp` inside `helper::compute_sum(1, 2)`
+            send_rpc(proc, {
+                "jsonrpc": "2.0",
+                "id": 13,
+                "method": "textDocument/signatureHelp",
+                "params": {
+                    "textDocument": {"uri": main_uri},
+                    "position": {"line": 5, "character": 34}
+                }
+            })
+            sig_resp = read_rpc(proc)
+            assert sig_resp.get("id") == 13
+            sig_res = sig_resp.get("result")
+            assert sig_res is not None, "Expected signatureHelp result"
+            assert sig_res.get("activeParameter") == 1, f"Expected activeParameter=1, got {sig_res}"
+            sigs = sig_res.get("signatures", [])
+            assert len(sigs) == 1
+            assert "pub fn compute_sum(a: i64, b: i64) -> i64" in sigs[0].get("label", "")
+            assert len(sigs[0].get("parameters", [])) == 2
+            print("    [✓] Cross-file `textDocument/signatureHelp` returned parameter hints & activeParameter")
+
         # Shutdown & exit
         print("==> Testing `shutdown` and `exit`...")
-        send_rpc(proc, {"jsonrpc": "2.0", "id": 13, "method": "shutdown", "params": {}})
+        send_rpc(proc, {"jsonrpc": "2.0", "id": 14, "method": "shutdown", "params": {}})
         shut_resp = read_rpc(proc)
-        assert shut_resp.get("id") == 13
+        assert shut_resp.get("id") == 14
         assert shut_resp.get("result") is None
 
         send_rpc(proc, {"jsonrpc": "2.0", "method": "exit", "params": {}})

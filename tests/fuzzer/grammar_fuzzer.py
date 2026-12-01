@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """
-Grammar & AST Fuzzer for the Rad Compiler (radc)
+Grammar, Modern Syntax & Codegen Fuzzer for the Rad Compiler (radc)
 Synthesizes randomized grammar constructs, complex nested expressions,
-deep control flow, and stress-tests compiler stability.
+modern Rad features (type aliases, enums/match, tuples, closures, for-ranges,
+defer, f-strings), and stress-tests both `--check` and `-c` LLVM lowering.
 """
 
 import os
@@ -30,7 +31,7 @@ def gen_expr(depth=0, max_depth=3):
         else:
             return f"{random.uniform(-10.0, 10.0):.2f}"
 
-    choice = random.randint(0, 3)
+    choice = random.randint(0, 4)
     if choice == 0:
         op = random.choice(BIN_OPS)
         lhs = gen_expr(depth + 1, max_depth)
@@ -44,11 +45,13 @@ def gen_expr(depth=0, max_depth=3):
         inner = gen_expr(depth + 1, max_depth)
         tgt = random.choice(TYPES)
         return f"({inner} as {tgt})"
+    elif choice == 3:
+        return f'f"val={random.randint(0, 99)}"'
     else:
         return f"({gen_expr(depth + 1, max_depth)})"
 
 def gen_stmt(depth=0, max_depth=3):
-    choice = random.randint(0, 4)
+    choice = random.randint(0, 6)
     if depth >= max_depth or choice == 0:
         var_name = f"v_{random.randint(0, 20)}"
         ty = random.choice(TYPES)
@@ -70,29 +73,83 @@ def gen_stmt(depth=0, max_depth=3):
     elif choice == 3:
         arr_elems = ", ".join(str(random.randint(0, 10)) for _ in range(random.randint(1, 4)))
         return f"    let arr = [{arr_elems}];\n"
+    elif choice == 4:
+        return f"    let tup_{random.randint(0, 5)} = ({random.randint(0, 10)}, {random.randint(0, 10)});\n"
+    elif choice == 5:
+        return f"    for _fi in 0..2 {{\n        let _x = {random.randint(1, 5)};\n    }}\n"
     else:
         return f"    let _dummy = {gen_expr(0, 2)};\n"
 
 def gen_program():
     num_structs = random.randint(0, 2)
-    structs = []
+    decls = ["type FuzzId = i64;\n", "enum FuzzTag { A(i64), B }\n"]
     for si in range(num_structs):
         sname = f"Struct{si}"
         fields = [f"    pub f_{fi}: {random.choice(TYPES)}" for fi in range(random.randint(1, 4))]
-        structs.append(f"struct {sname} {{\n" + ",\n".join(fields) + "\n}\n")
+        decls.append(f"struct {sname} {{\n" + ",\n".join(fields) + "\n}\n")
 
     num_stmts = random.randint(3, 10)
     body = "".join(gen_stmt(0, 2) for _ in range(num_stmts))
     fn_main = f"fn main() -> i32 {{\n{body}    return 0;\n}}\n"
 
-    return "\n".join(structs) + "\n" + fn_main
+    return "\n".join(decls) + "\n" + fn_main
+
+def gen_valid_codegen_program(idx):
+    k = random.randint(1, 9)
+    n_iter = random.randint(1, 4)
+    return (
+        "type FuzzNum = i64;\n"
+        "enum FuzzOpt { SomeVal(i64), Empty }\n"
+        "struct FuzzPair { pub a: FuzzNum, pub b: i64 }\n"
+        "fn apply_fn(x: i64, f: fn(i64) -> i64) -> i64 {\n"
+        "    return f(x)\n"
+        "}\n"
+        "fn make_pair(x: i64) -> (i64, i64) {\n"
+        "    return (x, x + 1)\n"
+        "}\n"
+        "fn main() -> i32 {\n"
+        "    var acc: FuzzNum = 0\n"
+        f"    for i in 0..{n_iter} {{\n"
+        "        acc = acc + i\n"
+        "    }\n"
+        f"    let (px, py) = make_pair({k})\n"
+        "    let fp: fn(i64) -> i64 = |v: i64| -> i64 { return v * 2 }\n"
+        "    let mapped = apply_fn(px + py, fp)\n"
+        f"    let tag = FuzzOpt.SomeVal({k})\n"
+        "    let mval = match tag {\n"
+        "        FuzzOpt.SomeVal(v) => v + mapped,\n"
+        "        FuzzOpt.Empty => 0,\n"
+        "    }\n"
+        f"    let s = f\"fuzz_{idx}={{mval}}_{{acc}}\"\n"
+        "    if s.len() > 0usize {\n"
+        "        return 0\n"
+        "    }\n"
+        "    return 0\n"
+        "}\n"
+    )
+
+def check_no_crash(proc, label, code):
+    if proc.returncode < 0:
+        print(f"[!] CRASH detected ({label}): exit code {proc.returncode}")
+        print(code)
+        return False
+    if "rad runtime panic" in proc.stderr.lower() or "segmentation fault" in proc.stderr.lower():
+        print(f"[!] PANIC detected ({label}): {proc.stderr}")
+        print(code)
+        return False
+    return True
 
 def run_fuzzer(iterations=200):
+    try:
+        os.nice(15)
+    except OSError:
+        pass
     radc_bin = os.path.abspath("bin/radc")
-    print(f"Starting grammar fuzzer ({iterations} iterations) against {radc_bin}...")
+    print(f"Starting grammar & codegen fuzzer ({iterations} --check + {min(iterations, 50)} -c iterations) against {radc_bin}...")
     start_time = time.time()
     crashes = 0
     checks_passed = 0
+    codegen_passed = 0
 
     with tempfile.TemporaryDirectory() as tmpdir:
         for i in range(iterations):
@@ -101,29 +158,37 @@ def run_fuzzer(iterations=200):
             with open(src_file, "w") as f:
                 f.write(code)
 
-            # Test parser check
             p = subprocess.run([radc_bin, "--check", src_file], capture_output=True, text=True)
-
-            # Assert no segfault or core dump
-            if p.returncode < 0:
-                print(f"[!] CRASH detected on iteration {i}: exit code {p.returncode}")
-                print(code)
+            if not check_no_crash(p, f"--check iter {i}", code):
                 crashes += 1
                 break
-            if "rad runtime panic" in p.stderr.lower() or "segmentation fault" in p.stderr.lower():
-                print(f"[!] PANIC detected on iteration {i}: {p.stderr}")
-                crashes += 1
-                break
-
             checks_passed += 1
+
+        cg_iters = min(iterations, 50)
+        for i in range(cg_iters):
+            code = gen_valid_codegen_program(i)
+            src_file = os.path.join(tmpdir, f"fuzz_cg_{i}.rad")
+            obj_file = os.path.join(tmpdir, f"fuzz_cg_{i}.o")
+            with open(src_file, "w") as f:
+                f.write(code)
+
+            p = subprocess.run([radc_bin, "-c", src_file, "-o", obj_file], capture_output=True, text=True)
+            if not check_no_crash(p, f"-c iter {i}", code):
+                crashes += 1
+                break
+            if p.returncode != 0:
+                print(f"[!] Valid codegen fuzz program {i} failed to compile:\n{p.stderr}\n{code}")
+                crashes += 1
+                break
+            codegen_passed += 1
 
     elapsed = time.time() - start_time
     print(f"\nFuzzing completed in {elapsed:.2f}s:")
-    print(f"  Iterations: {iterations}")
-    print(f"  Valid Check/Diagnostics: {checks_passed}")
-    print(f"  Crashes: {crashes}")
-    assert crashes == 0, f"Fuzzer found {crashes} compiler crashes!"
-    print("  \033[1;32m✓ 100% Compiler Stability Verified (0 crashes)\033[0m\n")
+    print(f"  --check Iterations: {checks_passed}/{iterations}")
+    print(f"  -c Codegen Iterations: {codegen_passed}/{cg_iters}")
+    print(f"  Crashes/Failures: {crashes}")
+    assert crashes == 0, f"Fuzzer found {crashes} compiler crashes/failures!"
+    print("  \033[1;32m✓ 100% Compiler & Codegen Stability Verified (0 crashes)\033[0m\n")
 
 if __name__ == "__main__":
     n = 200

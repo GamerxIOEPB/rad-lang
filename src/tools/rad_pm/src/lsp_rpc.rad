@@ -1,0 +1,356 @@
+// ==============================================================================
+// src/tools/rad_pm/src/lsp_rpc.rad — LSP JSON-RPC 2.0 Transport & Document Store
+// ==============================================================================
+
+extern "C" {
+    fn getchar() -> i32;
+    fn putchar(c: i32) -> i32;
+    fn fflush(stream: *raw u8) -> i32;
+}
+
+fn int_to_str(val: i32) -> String {
+    if val == 0 {
+        var s = String.new()
+        s.push_byte(48u8) // '0'
+        return s
+    }
+    var res = String.new()
+    var v = val
+    var is_neg = false
+    if v < 0 {
+        is_neg = true
+        v = 0 - v
+    }
+    var digits = Vec.new()
+    while v > 0 {
+        let rem = (v % 10) as u8
+        digits.push(rem + 48u8)
+        v = v / 10
+    }
+    if is_neg {
+        res.push_byte(45u8) // '-'
+    }
+    var i = digits.len
+    while i > 0usize {
+        i = i - 1usize
+        res.push_byte(digits.ptr[i])
+    }
+    return res
+}
+
+fn json_escape_str(s: str) -> String {
+    var res = String.new()
+    if (s as usize) == 0usize {
+        return res
+    }
+    let p: *raw u8 = s as *raw u8
+    var i = 0usize
+    let len = str_len(s)
+    while i < len {
+        let b = p[i]
+        if b == 34u8 { // '"'
+            res.push_byte(92u8)
+            res.push_byte(34u8)
+        } else if b == 92u8 { // '\\'
+            res.push_byte(92u8)
+            res.push_byte(92u8)
+        } else if b == 10u8 { // '\n'
+            res.push_byte(92u8)
+            res.push_byte(110u8)
+        } else if b == 13u8 { // '\r'
+            res.push_byte(92u8)
+            res.push_byte(114u8)
+        } else if b == 9u8 { // '\t'
+            res.push_byte(92u8)
+            res.push_byte(116u8)
+        } else {
+            res.push_byte(b)
+        }
+        i = i + 1usize
+    }
+    return res
+}
+
+struct LspDocument {
+    uri: String,
+    text: String,
+}
+
+struct LspServer {
+    documents: Vec<LspDocument>,
+    radc_path: String,
+    is_shutdown: bool,
+}
+
+// ------------------------------------------------------------------------------
+// JSON Parsing Helpers
+// ------------------------------------------------------------------------------
+
+fn json_find_field(json: str, field_name: str) -> str {
+    var search = String.new()
+    search.push_byte(34u8) // '"'
+    search.push_str(field_name)
+    search.push_byte(34u8) // '"'
+
+    let s_ptr = search.as_ptr() as str
+    let slen = str_len(s_ptr)
+    let jlen = str_len(json)
+    if jlen < slen {
+        return ""
+    }
+
+    let jp: *raw u8 = json as *raw u8
+    var i = 0usize
+    while i + slen <= jlen {
+        var is_matched = true
+        var k = 0usize
+        while k < slen {
+            if jp[i + k] != (s_ptr as *raw u8)[k] {
+                is_matched = false
+                break
+            }
+            k = k + 1usize
+        }
+        if is_matched {
+            // Found field name, scan for ':'
+            var pos = i + slen
+            while pos < jlen && (jp[pos] == 32u8 || jp[pos] == 9u8 || jp[pos] == 10u8 || jp[pos] == 13u8) {
+                pos = pos + 1usize
+            }
+            if pos < jlen && jp[pos] == 58u8 { // ':'
+                pos = pos + 1usize
+                while pos < jlen && (jp[pos] == 32u8 || jp[pos] == 9u8 || jp[pos] == 10u8 || jp[pos] == 13u8) {
+                    pos = pos + 1usize
+                }
+                return (json as usize + pos) as str
+            }
+        }
+        i = i + 1usize
+    }
+    return ""
+}
+
+fn json_get_string(json: str, field_name: str) -> String {
+    let val_start = json_find_field(json, field_name)
+    if str_len(val_start) == 0usize {
+        return String.new()
+    }
+    let p: *raw u8 = val_start as *raw u8
+    if p[0usize] != 34u8 { // '"'
+        return String.new()
+    }
+    var res = String.new()
+    var i = 1usize
+    let len = str_len(val_start)
+    while i < len && p[i] != 34u8 {
+        if p[i] == 92u8 && i + 1usize < len { // '\\'
+            i = i + 1usize
+            if p[i] == 110u8 {
+                res.push_byte(10u8) // '\n'
+            } else if p[i] == 116u8 {
+                res.push_byte(9u8)  // '\t'
+            } else if p[i] == 114u8 {
+                res.push_byte(13u8) // '\r'
+            } else if p[i] == 34u8 {
+                res.push_byte(34u8) // '\"'
+            } else if p[i] == 92u8 {
+                res.push_byte(92u8) // '\\'
+            } else {
+                res.push_byte(p[i])
+            }
+        } else {
+            res.push_byte(p[i])
+        }
+        i = i + 1usize
+    }
+    return res
+}
+
+fn json_get_int_field(json: str, field_name: str) -> i64 {
+    let val_start = json_find_field(json, field_name)
+    if str_len(val_start) == 0usize {
+        return 0i64
+    }
+    let p: *raw u8 = val_start as *raw u8
+    var i = 0usize
+    var is_neg = false
+    if p[0usize] == 45u8 { // '-'
+        is_neg = true
+        i = 1usize
+    }
+    var res = 0i64
+    let len = str_len(val_start)
+    while i < len && p[i] >= 48u8 && p[i] <= 57u8 {
+        res = res * 10i64 + ((p[i] - 48u8) as i64)
+        i = i + 1usize
+    }
+    if is_neg {
+        return 0i64 - res
+    }
+    return res
+}
+
+// ------------------------------------------------------------------------------
+// Document Store Operations
+// ------------------------------------------------------------------------------
+
+impl LspServer {
+    fn set_document(var self, uri: str, text: str) {
+        var i = 0usize
+        while i < self.documents.len {
+            if str_eq(self.documents.ptr[i].uri.as_ptr() as str, uri) {
+                self.documents.ptr[i].text = String.from_str(text)
+                return
+            }
+            i = i + 1usize
+        }
+        self.documents.push(LspDocument {
+            uri: String.from_str(uri),
+            text: String.from_str(text),
+        })
+    }
+
+    fn get_document(self, uri: str) -> String {
+        var i = 0usize
+        while i < self.documents.len {
+            if str_eq(self.documents.ptr[i].uri.as_ptr() as str, uri) {
+                return self.documents.ptr[i].text
+            }
+            i = i + 1usize
+        }
+        return String.new()
+    }
+
+    fn remove_document(var self, uri: str) {
+        var i = 0usize
+        while i < self.documents.len {
+            if str_eq(self.documents.ptr[i].uri.as_ptr() as str, uri) {
+                // Swap remove
+                let last = self.documents.len - 1usize
+                self.documents.ptr[i] = self.documents.ptr[last]
+                self.documents.len = self.documents.len - 1usize
+                return
+            }
+            i = i + 1usize
+        }
+    }
+}
+
+// ------------------------------------------------------------------------------
+// JSON-RPC Transport Functions (Stdio)
+// ------------------------------------------------------------------------------
+
+fn lsp_send_response(payload: String) {
+    let len = payload.len()
+    var header = String.new()
+    header.push_str("Content-Length: ")
+    header.push_str(int_to_str(len as i32).as_ptr() as str)
+    header.push_str("\r\n\r\n")
+
+    // Direct write to stdout
+    let h_str = header.as_ptr() as str
+    let p_str = payload.as_ptr() as str
+    let hp: *raw u8 = h_str as *raw u8
+    let pp: *raw u8 = p_str as *raw u8
+
+    var i = 0usize
+    let hlen = str_len(h_str)
+    while i < hlen {
+        putchar(hp[i] as i32)
+        i = i + 1usize
+    }
+
+    i = 0usize
+    while i < len {
+        putchar(pp[i] as i32)
+        i = i + 1usize
+    }
+    fflush(0usize as *raw u8) // Flush stdout
+}
+
+fn lsp_send_result(id: i64, result_json: str) {
+    var resp = String.new()
+    resp.push_str("{\"jsonrpc\":\"2.0\",\"id\":")
+    resp.push_str(int_to_str(id as i32).as_ptr() as str)
+    resp.push_str(",\"result\":")
+    resp.push_str(result_json)
+    resp.push_str("}")
+    lsp_send_response(resp)
+}
+
+fn lsp_send_null(id: i64) {
+    lsp_send_result(id, "null")
+}
+
+// ------------------------------------------------------------------------------
+// Stdio Message Reader
+// ------------------------------------------------------------------------------
+
+fn read_lsp_message_from_stdin() -> String {
+    // Read headers line by line until "\r\n\r\n"
+    var content_length = 0usize
+    var header_buf = String.new()
+
+    while true {
+        let ch = getchar()
+        if ch < 0 {
+            return String.new() // EOF reached
+        }
+        header_buf.push_byte(ch as u8)
+        let blen = header_buf.len()
+        if blen >= 4usize {
+            let bp = header_buf.as_ptr()
+            if bp[blen - 4usize] == 13u8 && bp[blen - 3usize] == 10u8 &&
+               bp[blen - 2usize] == 13u8 && bp[blen - 1usize] == 10u8 {
+                // End of headers (\r\n\r\n)
+                break
+            }
+        }
+    }
+
+    let h_str = header_buf.as_ptr() as str
+
+    // Parse Content-Length: <n>
+    let cl_tag = "Content-Length: "
+    let p: *raw u8 = h_str as *raw u8
+    var i = 0usize
+    let hlen = str_len(h_str)
+    while i + 16usize <= hlen {
+        var is_matched = true
+        var k = 0usize
+        let tag_p: *raw u8 = cl_tag as *raw u8
+        while k < 16usize {
+            if p[i + k] != tag_p[k] {
+                is_matched = false
+                break
+            }
+            k = k + 1usize
+        }
+        if is_matched {
+            var num_p = i + 16usize
+            while num_p < hlen && p[num_p] >= 48u8 && p[num_p] <= 57u8 {
+                content_length = content_length * 10usize + ((p[num_p] - 48u8) as usize)
+                num_p = num_p + 1usize
+            }
+            break
+        }
+        i = i + 1usize
+    }
+
+    if content_length == 0usize {
+        return String.new()
+    }
+
+    // Read exactly content_length bytes from stdin
+    var body = String.new()
+    var read_count = 0usize
+    while read_count < content_length {
+        let b = getchar()
+        if b < 0 {
+            break
+        }
+        body.push_byte(b as u8)
+        read_count = read_count + 1usize
+    }
+    return body
+}

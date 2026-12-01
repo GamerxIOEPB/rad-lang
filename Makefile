@@ -61,6 +61,7 @@ RADC_SRCS := \
     $(RADC_DIR)/codegen_types.rad \
     $(RADC_DIR)/codegen_struct.rad \
     $(RADC_DIR)/codegen_type_query.rad \
+    $(RADC_DIR)/codegen_expr_type.rad \
     $(RADC_DIR)/codegen_expr.rad \
     $(RADC_DIR)/codegen_expr_ops.rad \
     $(RADC_DIR)/codegen_expr_access.rad \
@@ -74,6 +75,7 @@ RADC_SRCS := \
 RAD_SRCS := \
     $(RADPM_DIR)/util.rad \
     $(RADPM_DIR)/fmt.rad \
+    $(RADPM_DIR)/lsp_rpc.rad \
     $(RADPM_DIR)/lsp.rad \
     $(RADPM_DIR)/toml.rad \
     $(RADPM_DIR)/cmd_project.rad \

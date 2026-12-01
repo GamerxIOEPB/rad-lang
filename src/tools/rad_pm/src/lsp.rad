@@ -1,287 +1,7 @@
 // ==============================================================================
-// src/tools/rad_pm/src/lsp.rad — Rad Language Server Protocol (LSP) Engine
-// Stdio JSON-RPC 2.0 Server for diagnostics, completion, hover, definition, symbols, and formatting.
+// src/tools/rad_pm/src/lsp.rad — Rad Language Server Protocol (LSP) Handlers
+// Diagnostics, completion, hover, signatureHelp, definition, references, symbols, formatting.
 // ==============================================================================
-
-extern "C" {
-    fn getchar() -> i32;
-    fn putchar(c: i32) -> i32;
-    fn fflush(stream: *raw u8) -> i32;
-}
-
-fn int_to_str(val: i32) -> String {
-    if val == 0 {
-        var s = String.new()
-        s.push_byte(48u8) // '0'
-        return s
-    }
-    var res = String.new()
-    var v = val
-    var is_neg = false
-    if v < 0 {
-        is_neg = true
-        v = 0 - v
-    }
-    var digits = Vec.new()
-    while v > 0 {
-        let rem = (v % 10) as u8
-        digits.push(rem + 48u8)
-        v = v / 10
-    }
-    if is_neg {
-        res.push_byte(45u8) // '-'
-    }
-    var i = digits.len
-    while i > 0usize {
-        i = i - 1usize
-        res.push_byte(digits.ptr[i])
-    }
-    return res
-}
-
-fn json_escape_str(s: str) -> String {
-    var res = String.new()
-    if (s as usize) == 0usize {
-        return res
-    }
-    let p: *raw u8 = s as *raw u8
-    var i = 0usize
-    let len = str_len(s)
-    while i < len {
-        let b = p[i]
-        if b == 34u8 { // '"'
-            res.push_byte(92u8)
-            res.push_byte(34u8)
-        } else if b == 92u8 { // '\\'
-            res.push_byte(92u8)
-            res.push_byte(92u8)
-        } else if b == 10u8 { // '\n'
-            res.push_byte(92u8)
-            res.push_byte(110u8)
-        } else if b == 13u8 { // '\r'
-            res.push_byte(92u8)
-            res.push_byte(114u8)
-        } else if b == 9u8 { // '\t'
-            res.push_byte(92u8)
-            res.push_byte(116u8)
-        } else {
-            res.push_byte(b)
-        }
-        i = i + 1usize
-    }
-    return res
-}
-
-struct LspDocument {
-    uri: String,
-    text: String,
-}
-
-struct LspServer {
-    documents: Vec<LspDocument>,
-    radc_path: String,
-    is_shutdown: bool,
-}
-
-// ------------------------------------------------------------------------------
-// JSON Parsing Helpers
-// ------------------------------------------------------------------------------
-
-fn json_find_field(json: str, field_name: str) -> str {
-    var search = String.new()
-    search.push_byte(34u8) // '"'
-    search.push_str(field_name)
-    search.push_byte(34u8) // '"'
-
-    let s_ptr = search.as_ptr() as str
-    let slen = str_len(s_ptr)
-    let jlen = str_len(json)
-    if jlen < slen {
-        return ""
-    }
-
-    let jp: *raw u8 = json as *raw u8
-    var i = 0usize
-    while i + slen <= jlen {
-        var is_matched = true
-        var k = 0usize
-        while k < slen {
-            if jp[i + k] != (s_ptr as *raw u8)[k] {
-                is_matched = false
-                break
-            }
-            k = k + 1usize
-        }
-        if is_matched {
-            // Found field name, scan for ':'
-            var pos = i + slen
-            while pos < jlen && (jp[pos] == 32u8 || jp[pos] == 9u8 || jp[pos] == 10u8 || jp[pos] == 13u8) {
-                pos = pos + 1usize
-            }
-            if pos < jlen && jp[pos] == 58u8 { // ':'
-                pos = pos + 1usize
-                while pos < jlen && (jp[pos] == 32u8 || jp[pos] == 9u8 || jp[pos] == 10u8 || jp[pos] == 13u8) {
-                    pos = pos + 1usize
-                }
-                return (json as usize + pos) as str
-            }
-        }
-        i = i + 1usize
-    }
-    return ""
-}
-
-fn json_get_string(json: str, field_name: str) -> String {
-    let val_start = json_find_field(json, field_name)
-    if str_len(val_start) == 0usize {
-        return String.new()
-    }
-    let p: *raw u8 = val_start as *raw u8
-    if p[0usize] != 34u8 { // '"'
-        return String.new()
-    }
-    var res = String.new()
-    var i = 1usize
-    let len = str_len(val_start)
-    while i < len && p[i] != 34u8 {
-        if p[i] == 92u8 && i + 1usize < len { // '\\'
-            i = i + 1usize
-            if p[i] == 110u8 {
-                res.push_byte(10u8) // '\n'
-            } else if p[i] == 116u8 {
-                res.push_byte(9u8)  // '\t'
-            } else if p[i] == 114u8 {
-                res.push_byte(13u8) // '\r'
-            } else if p[i] == 34u8 {
-                res.push_byte(34u8) // '\"'
-            } else if p[i] == 92u8 {
-                res.push_byte(92u8) // '\\'
-            } else {
-                res.push_byte(p[i])
-            }
-        } else {
-            res.push_byte(p[i])
-        }
-        i = i + 1usize
-    }
-    return res
-}
-
-fn json_get_int_field(json: str, field_name: str) -> i64 {
-    let val_start = json_find_field(json, field_name)
-    if str_len(val_start) == 0usize {
-        return 0i64
-    }
-    let p: *raw u8 = val_start as *raw u8
-    var i = 0usize
-    var is_neg = false
-    if p[0usize] == 45u8 { // '-'
-        is_neg = true
-        i = 1usize
-    }
-    var res = 0i64
-    let len = str_len(val_start)
-    while i < len && p[i] >= 48u8 && p[i] <= 57u8 {
-        res = res * 10i64 + ((p[i] - 48u8) as i64)
-        i = i + 1usize
-    }
-    if is_neg {
-        return 0i64 - res
-    }
-    return res
-}
-
-// ------------------------------------------------------------------------------
-// Document Store Operations
-// ------------------------------------------------------------------------------
-
-impl LspServer {
-    fn set_document(var self, uri: str, text: str) {
-        var i = 0usize
-        while i < self.documents.len {
-            if str_eq(self.documents.ptr[i].uri.as_ptr() as str, uri) {
-                self.documents.ptr[i].text = String.from_str(text)
-                return
-            }
-            i = i + 1usize
-        }
-        self.documents.push(LspDocument {
-            uri: String.from_str(uri),
-            text: String.from_str(text),
-        })
-    }
-
-    fn get_document(self, uri: str) -> String {
-        var i = 0usize
-        while i < self.documents.len {
-            if str_eq(self.documents.ptr[i].uri.as_ptr() as str, uri) {
-                return self.documents.ptr[i].text
-            }
-            i = i + 1usize
-        }
-        return String.new()
-    }
-
-    fn remove_document(var self, uri: str) {
-        var i = 0usize
-        while i < self.documents.len {
-            if str_eq(self.documents.ptr[i].uri.as_ptr() as str, uri) {
-                // Swap remove
-                let last = self.documents.len - 1usize
-                self.documents.ptr[i] = self.documents.ptr[last]
-                self.documents.len = self.documents.len - 1usize
-                return
-            }
-            i = i + 1usize
-        }
-    }
-}
-
-// ------------------------------------------------------------------------------
-// JSON-RPC Transport Functions (Stdio)
-// ------------------------------------------------------------------------------
-
-fn lsp_send_response(payload: String) {
-    let len = payload.len()
-    var header = String.new()
-    header.push_str("Content-Length: ")
-    header.push_str(int_to_str(len as i32).as_ptr() as str)
-    header.push_str("\r\n\r\n")
-
-    // Direct write to stdout
-    let h_str = header.as_ptr() as str
-    let p_str = payload.as_ptr() as str
-    let hp: *raw u8 = h_str as *raw u8
-    let pp: *raw u8 = p_str as *raw u8
-
-    var i = 0usize
-    let hlen = str_len(h_str)
-    while i < hlen {
-        putchar(hp[i] as i32)
-        i = i + 1usize
-    }
-
-    i = 0usize
-    while i < len {
-        putchar(pp[i] as i32)
-        i = i + 1usize
-    }
-    fflush(0usize as *raw u8) // Flush stdout
-}
-
-fn lsp_send_result(id: i64, result_json: str) {
-    var resp = String.new()
-    resp.push_str("{\"jsonrpc\":\"2.0\",\"id\":")
-    resp.push_str(int_to_str(id as i32).as_ptr() as str)
-    resp.push_str(",\"result\":")
-    resp.push_str(result_json)
-    resp.push_str("}")
-    lsp_send_response(resp)
-}
-
-fn lsp_send_null(id: i64) {
-    lsp_send_result(id, "null")
-}
 
 // ------------------------------------------------------------------------------
 // LSP Request Handlers
@@ -292,6 +12,7 @@ fn handle_initialize(id: i64) {
     res.push_str("{\"capabilities\":{")
     res.push_str("\"textDocumentSync\":1,")
     res.push_str("\"hoverProvider\":true,")
+    res.push_str("\"signatureHelpProvider\":{\"triggerCharacters\":[\"(\",\",\"]},")
     res.push_str("\"completionProvider\":{\"resolveProvider\":false,\"triggerCharacters\":[\".\",\":\"]},")
     res.push_str("\"definitionProvider\":true,")
     res.push_str("\"referencesProvider\":true,")
@@ -304,8 +25,16 @@ fn handle_initialize(id: i64) {
 
 // Run compiler diagnostics on in-memory source and publish to client
 fn publish_diagnostics(radc_path: str, uri: str, text: String) {
-    let tmp_file = "/tmp/rad_lsp_check.rad"
-    let tmp_out = "/tmp/rad_lsp_out.json"
+    let pid_str = int_to_str(getpid())
+    var tmp_file_s = String.from_str("/tmp/rad_lsp_check_")
+    tmp_file_s.push_str(pid_str.as_ptr() as str)
+    tmp_file_s.push_str(".rad")
+    let tmp_file = tmp_file_s.as_ptr() as str
+
+    var tmp_out_s = String.from_str("/tmp/rad_lsp_out_")
+    tmp_out_s.push_str(pid_str.as_ptr() as str)
+    tmp_out_s.push_str(".json")
+    let tmp_out = tmp_out_s.as_ptr() as str
 
     // Write text to temp file
     write_file_str(tmp_file, text.as_ptr() as str)
@@ -323,6 +52,13 @@ fn publish_diagnostics(radc_path: str, uri: str, text: String) {
 
     // Read output lines
     let out_str = read_file_str(tmp_out)
+    var rm_cmd = String.new()
+    rm_cmd.push_str("rm -f ")
+    rm_cmd.push_str(tmp_file)
+    rm_cmd.push_str(" ")
+    rm_cmd.push_str(tmp_out)
+    let _rm = system(rm_cmd.as_ptr() as str)
+
     let lines = split_source_lines(out_str)
 
     var diag_array = String.new()
@@ -1547,6 +1283,231 @@ fn handle_document_symbol(id: i64, doc_text: String) {
     lsp_send_result(id, syms.as_ptr() as str)
 }
 
+fn lsp_format_signature_help_from_lines(lines: Vec<String>, search_sym: str, active_param: i64) -> String {
+    var li = 0usize
+    while li < lines.len {
+        let l = lines.ptr[li].as_ptr() as str
+        if lsp_line_matches_decl(l, search_sym) >= 0i64 {
+            let raw_t = trim_line_start(l)
+            var t = raw_t
+            if str_starts_with(t, "pub ") {
+                t = trim_line_start((t as usize + 4usize) as str)
+            }
+            if !str_starts_with(t, "fn ") {
+                return String.new()
+            }
+            // Strip trailing '{' from label
+            let rlen = str_len(raw_t)
+            let rp: *raw u8 = raw_t as *raw u8
+            var label_end = rlen
+            while label_end > 0usize && (rp[label_end - 1usize] == 123u8 || rp[label_end - 1usize] == 32u8) {
+                label_end = label_end - 1usize
+            }
+            var sig_label = String.new()
+            var si = 0usize
+            while si < label_end {
+                sig_label.push_byte(rp[si])
+                si = si + 1usize
+            }
+
+            // Collect parameters inside '(' ... ')'
+            var open_p = -1i64
+            var close_p = -1i64
+            var depth = 0i64
+            si = 0usize
+            while si < label_end {
+                if rp[si] == 40u8 { // '('
+                    if depth == 0i64 {
+                        open_p = si as i64
+                    }
+                    depth = depth + 1i64
+                } else if rp[si] == 41u8 { // ')'
+                    depth = depth - 1i64
+                    if depth == 0i64 && open_p >= 0i64 {
+                        close_p = si as i64
+                        break
+                    }
+                }
+                si = si + 1usize
+            }
+
+            var params_json = String.from_str("[")
+            if open_p >= 0i64 && close_p > open_p {
+                var p_idx = (open_p as usize) + 1usize
+                let p_end = close_p as usize
+                var cur_p = String.new()
+                var p_count = 0usize
+                var p_depth = 0i64
+                while p_idx <= p_end {
+                    let at_end = (p_idx == p_end)
+                    var ch = 0u8
+                    if !at_end {
+                        ch = rp[p_idx]
+                        if ch == 40u8 || ch == 60u8 || ch == 91u8 {
+                            p_depth = p_depth + 1i64
+                        } else if ch == 41u8 || ch == 62u8 || ch == 93u8 {
+                            p_depth = p_depth - 1i64
+                        }
+                    }
+                    if at_end || (ch == 44u8 && p_depth == 0i64) {
+                        let p_trim = trim_line_start(cur_p.as_ptr() as str)
+                        if str_len(p_trim) > 0usize {
+                            if p_count > 0usize {
+                                params_json.push_str(",")
+                            }
+                            p_count = p_count + 1usize
+                            params_json.push_str("{\"label\":\"")
+                            params_json.push_str(json_escape_str(p_trim).as_ptr() as str)
+                            params_json.push_str("\"}")
+                        }
+                        cur_p = String.new()
+                    } else {
+                        cur_p.push_byte(ch)
+                    }
+                    p_idx = p_idx + 1usize
+                }
+            }
+            params_json.push_str("]")
+
+            let docs = lsp_collect_doc_comments(lines, li)
+            var out = String.new()
+            out.push_str("{\"signatures\":[{\"label\":\"")
+            out.push_str(json_escape_str(sig_label.as_ptr() as str).as_ptr() as str)
+            out.push_str("\"")
+            if docs.len() > 0usize {
+                out.push_str(",\"documentation\":{\"kind\":\"markdown\",\"value\":\"")
+                out.push_str(json_escape_str(docs.as_ptr() as str).as_ptr() as str)
+                out.push_str("\"}")
+            }
+            out.push_str(",\"parameters\":")
+            out.push_str(params_json.as_ptr() as str)
+            out.push_str("}],\"activeSignature\":0,\"activeParameter\":")
+            out.push_str(int_to_str(active_param as i32).as_ptr() as str)
+            out.push_str("}")
+            return out
+        }
+        li = li + 1usize
+    }
+    return String.new()
+}
+
+fn handle_signature_help(id: i64, uri: str, doc_text: String, line: i64, col: i64) {
+    let lines = split_source_lines(doc_text)
+    if line < 0i64 || (line as usize) >= lines.len {
+        lsp_send_null(id)
+        return
+    }
+    let line_str = lines.ptr[line as usize].as_ptr() as str
+    let len = str_len(line_str)
+    let p: *raw u8 = line_str as *raw u8
+    var c = col as usize
+    if c > len {
+        c = len
+    }
+
+    // Scan backwards for enclosing '(' and count top-level commas
+    var paren_depth = 0i64
+    var active_param = 0i64
+    var open_paren_pos = -1i64
+    var idx = c
+    while idx > 0usize {
+        idx = idx - 1usize
+        let ch = p[idx]
+        if ch == 41u8 { // ')'
+            paren_depth = paren_depth + 1i64
+        } else if ch == 40u8 { // '('
+            if paren_depth == 0i64 {
+                open_paren_pos = idx as i64
+                break
+            }
+            paren_depth = paren_depth - 1i64
+        } else if ch == 44u8 && paren_depth == 0i64 { // ','
+            active_param = active_param + 1i64
+        }
+    }
+
+    if open_paren_pos <= 0i64 {
+        lsp_send_null(id)
+        return
+    }
+
+    var callee_end = open_paren_pos as usize
+    while callee_end > 0usize && is_whitespace_char(p[callee_end - 1usize]) {
+        callee_end = callee_end - 1usize
+    }
+    var callee_start = callee_end
+    while callee_start > 0usize {
+        if is_alnum_or_underscore(p[callee_start - 1usize]) {
+            callee_start = callee_start - 1usize
+        } else if callee_start >= 3usize && p[callee_start - 1usize] == 58u8 && p[callee_start - 2usize] == 58u8 && is_alnum_or_underscore(p[callee_start - 3usize]) {
+            callee_start = callee_start - 2usize
+        } else {
+            break
+        }
+    }
+
+    if callee_start >= callee_end {
+        lsp_send_null(id)
+        return
+    }
+
+    var callee_sym = String.new()
+    var ci = callee_start
+    while ci < callee_end {
+        callee_sym.push_byte(p[ci])
+        ci = ci + 1usize
+    }
+
+    let mod_qual = lsp_extract_mod_qual(callee_sym.as_ptr() as str)
+    let base_sym = lsp_extract_base_symbol(callee_sym.as_ptr() as str)
+    let search_sym = base_sym.as_ptr() as str
+    let doc_dir = lsp_uri_to_dir(uri)
+
+    var sig_res = String.new()
+    if mod_qual.len() == 0usize {
+        sig_res = lsp_format_signature_help_from_lines(lines, search_sym, active_param)
+    }
+    if sig_res.len() == 0usize {
+        if mod_qual.len() > 0usize {
+            let cand_file = lsp_find_module_file(doc_dir.as_ptr() as str, mod_qual.as_ptr() as str)
+            if cand_file.len() > 0usize {
+                let other_doc = read_file_str(cand_file.as_ptr() as str)
+                let other_lines = split_source_lines(other_doc)
+                sig_res = lsp_format_signature_help_from_lines(other_lines, search_sym, active_param)
+            }
+        } else {
+            var im_i = 0usize
+            while im_i < lines.len && sig_res.len() == 0usize {
+                let iline = lines.ptr[im_i].as_ptr() as str
+                let itrim = trim_line_start(iline)
+                if str_starts_with(itrim, "import ") {
+                    var mod_spec = String.new()
+                    let ip: *raw u8 = itrim as *raw u8
+                    let ilen = str_len(itrim)
+                    var midx = 7usize
+                    while midx < ilen && ip[midx] != 59u8 && ip[midx] != 32u8 {
+                        mod_spec.push_byte(ip[midx])
+                        midx = midx + 1usize
+                    }
+                    let cand_file = lsp_find_module_file(doc_dir.as_ptr() as str, mod_spec.as_ptr() as str)
+                    if cand_file.len() > 0usize {
+                        let other_doc = read_file_str(cand_file.as_ptr() as str)
+                        let other_lines = split_source_lines(other_doc)
+                        sig_res = lsp_format_signature_help_from_lines(other_lines, search_sym, active_param)
+                    }
+                }
+                im_i = im_i + 1usize
+            }
+        }
+    }
+
+    if sig_res.len() == 0usize {
+        lsp_send_null(id)
+        return
+    }
+    lsp_send_result(id, sig_res.as_ptr() as str)
+}
+
 // Formatting handler
 fn handle_formatting(id: i64, doc_text: String) {
     let formatted = format_rad_source(doc_text)
@@ -1574,81 +1535,6 @@ fn handle_formatting(id: i64, doc_text: String) {
     res.push_str("\"}]")
 
     lsp_send_result(id, res.as_ptr() as str)
-}
-
-// ------------------------------------------------------------------------------
-// Stdio Message Reader
-// ------------------------------------------------------------------------------
-
-fn read_lsp_message_from_stdin() -> String {
-    // Read headers line by line until "\r\n\r\n"
-    var content_length = 0usize
-    var header_buf = String.new()
-
-    while true {
-        let ch = getchar()
-        if ch < 0 {
-            return String.new() // EOF reached
-        }
-        header_buf.push_byte(ch as u8)
-        let blen = header_buf.len()
-        if blen >= 4usize {
-            let bp = header_buf.as_ptr()
-            if bp[blen - 4usize] == 13u8 && bp[blen - 3usize] == 10u8 &&
-               bp[blen - 2usize] == 13u8 && bp[blen - 1usize] == 10u8 {
-                // End of headers (\r\n\r\n)
-                break
-            }
-        }
-    }
-
-    let h_str = header_buf.as_ptr() as str
-
-    // Parse Content-Length: <n>
-    let cl_tag = "Content-Length: "
-    let tag_idx = json_find_field(h_str, "Content-Length")
-    let cl_ptr = str_starts_with(h_str, cl_tag)
-    let p: *raw u8 = h_str as *raw u8
-    var i = 0usize
-    let hlen = str_len(h_str)
-    while i + 16usize <= hlen {
-        var is_matched = true
-        var k = 0usize
-        let tag_p: *raw u8 = cl_tag as *raw u8
-        while k < 16usize {
-            if p[i + k] != tag_p[k] {
-                is_matched = false
-                break
-            }
-            k = k + 1usize
-        }
-        if is_matched {
-            var num_p = i + 16usize
-            while num_p < hlen && p[num_p] >= 48u8 && p[num_p] <= 57u8 {
-                content_length = content_length * 10usize + ((p[num_p] - 48u8) as usize)
-                num_p = num_p + 1usize
-            }
-            break
-        }
-        i = i + 1usize
-    }
-
-    if content_length == 0usize {
-        return String.new()
-    }
-
-    // Read exactly content_length bytes from stdin
-    var body = String.new()
-    var read_count = 0usize
-    while read_count < content_length {
-        let b = getchar()
-        if b < 0 {
-            break
-        }
-        body.push_byte(b as u8)
-        read_count = read_count + 1usize
-    }
-    return body
 }
 
 // ------------------------------------------------------------------------------
@@ -1706,6 +1592,13 @@ fn run_lsp_server(argv0: str) -> i32 {
             let col = json_get_int_field(json, "character")
             let doc_text = server.get_document(uri.as_ptr() as str)
             handle_hover(id, uri.as_ptr() as str, doc_text, line, col)
+        } else if str_eq(m, "textDocument/signatureHelp") {
+            let uri = json_get_string(json, "uri")
+            let line = json_get_int_field(json, "line")
+            let col = json_get_int_field(json, "character")
+            let u = uri.as_ptr() as str
+            let doc_text = server.get_document(u)
+            handle_signature_help(id, u, doc_text, line, col)
         } else if str_eq(m, "textDocument/completion") {
             let uri = json_get_string(json, "uri")
             let line = json_get_int_field(json, "line")
