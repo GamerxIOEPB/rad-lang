@@ -1,0 +1,432 @@
+// ==============================================================================
+// rad_pm/src/cmd_pkg_inspect.rad — Package Listing, Tree, Outdated & Cache
+// ==============================================================================
+
+fn cmd_list(is_global: bool) -> i32 {
+    if !is_global {
+        let toml = read_file_str("rad.toml")
+        if toml.len() == 0usize {
+            println("error: could not find `rad.toml` in current directory")
+            return 1
+        }
+
+        let lines = split_source_lines(toml)
+        var in_dep = false
+        var dep_count = 0
+        println("\x1b[1;36mDeclared Dependencies:\x1b[0m")
+
+        var li = 0usize
+        while li < lines.len {
+            let l = lines.ptr[li].as_ptr() as str
+            let trimmed = trim_line_start(l)
+            if str_starts_with(trimmed, "[dependencies]") {
+                in_dep = true
+            } else if str_starts_with(trimmed, "[") {
+                in_dep = false
+            } else if in_dep && str_len(trimmed) > 0usize && !str_starts_with(trimmed, "#") {
+                let dep_name = parse_dep_name(l)
+                let dep_ver = parse_dep_version(l)
+                if dep_name.len() > 0usize {
+                    dep_count = dep_count + 1
+                    var out = String.new()
+                    out.push_str("  * \x1b[1;32m")
+                    out.push_str(dep_name.as_ptr() as str)
+                    out.push_str("\x1b[0m = \"")
+                    out.push_str(dep_ver.as_ptr() as str)
+                    out.push_str("\"")
+
+                    var chk_path = String.new()
+                    chk_path.push_str("packages/")
+                    chk_path.push_str(dep_name.as_ptr() as str)
+                    chk_path.push_str("/src/lib.rad")
+                    if file_exists(chk_path.as_ptr() as str) {
+                        out.push_str(" \x1b[90m[installed]\x1b[0m")
+                    } else {
+                        out.push_str(" \x1b[33m[missing: run `rad install`]\x1b[0m")
+                    }
+                    println(out.as_ptr() as str)
+                }
+            }
+            li = li + 1usize
+        }
+
+        if dep_count == 0 {
+            println("  (no dependencies configured)")
+        }
+        return 0
+    }
+
+    var global_dir = String.new()
+    let env_rad = getenv("RAD_HOME")
+    if (env_rad as usize) != 0usize && str_len(env_rad as str) > 0usize {
+        global_dir.push_str(env_rad as str)
+        global_dir.push_str("/lib/rad")
+    } else {
+        let env_home = getenv("HOME")
+        if (env_home as usize) != 0usize {
+            global_dir.push_str(env_home as str)
+            global_dir.push_str("/.rad/lib/rad")
+        } else {
+            global_dir.push_str("/usr/local/lib/rad")
+        }
+    }
+
+    if !file_exists(global_dir.as_ptr() as str) {
+        println("error: global library directory not found")
+        return 1
+    }
+
+    var tmp_file = String.new()
+    tmp_file.push_str("/tmp/.rad_global_pkgs_")
+    let pid = getpid()
+    let pid_str = int_to_str(pid)
+    tmp_file.push_str(pid_str.as_ptr() as str)
+    tmp_file.push_str(".txt")
+
+    var cmd = String.new()
+    cmd.push_str("find -L \"")
+    cmd.push_str(global_dir.as_ptr() as str)
+    cmd.push_str("\" -maxdepth 1 -mindepth 1 -type d > \"")
+    cmd.push_str(tmp_file.as_ptr() as str)
+    cmd.push_str("\" 2>/dev/null")
+    let _s = system(cmd.as_ptr() as str)
+
+    let out_content = read_file_str(tmp_file.as_ptr() as str)
+    var rm_cmd = String.new()
+    rm_cmd.push_str("rm -f \"")
+    rm_cmd.push_str(tmp_file.as_ptr() as str)
+    rm_cmd.push_str("\"")
+    let _rm = system(rm_cmd.as_ptr() as str)
+
+    println("\x1b[1;36mGlobally Installed Packages:\x1b[0m")
+    let lines = split_source_lines(out_content)
+    var count = 0
+    var li = 0usize
+    while li < lines.len {
+        let p = lines.ptr[li].as_ptr() as str
+        let trimmed = trim_line_start(p)
+        if str_len(trimmed) > 0usize {
+            let base = path_basename(trimmed)
+            let b_str = base.as_ptr() as str
+            if !str_eq(b_str, "core") &&
+               !str_eq(b_str, "alloc") &&
+               !str_eq(b_str, "std") &&
+               !str_eq(b_str, "targets") &&
+               !str_eq(b_str, "git") &&
+               !str_eq(b_str, "bin") &&
+               !str_eq(b_str, "lib") {
+                var pkg_toml = String.new()
+                pkg_toml.push_str(trimmed)
+                pkg_toml.push_str("/rad.toml")
+                var ver = String.new()
+                if file_exists(pkg_toml.as_ptr() as str) {
+                    let toml_str = read_file_str(pkg_toml.as_ptr() as str)
+                    let tlines = split_source_lines(toml_str)
+                    var tli = 0usize
+                    while tli < tlines.len {
+                        let tl = tlines.ptr[tli].as_ptr() as str
+                        let t_trim = trim_line_start(tl)
+                        if str_starts_with(t_trim, "version") {
+                            ver = parse_dep_version(t_trim)
+                        }
+                        tli = tli + 1usize
+                    }
+                }
+                var out = String.new()
+                out.push_str("  * \x1b[1;32m")
+                out.push_str(b_str)
+                out.push_str("\x1b[0m")
+                if ver.len() > 0usize {
+                    out.push_str(" (v")
+                    out.push_str(ver.as_ptr() as str)
+                    out.push_str(")")
+                }
+                println(out.as_ptr() as str)
+                count = count + 1
+            }
+        }
+        li = li + 1usize
+    }
+
+    if count == 0 {
+        println("  (no global packages installed)")
+    }
+    return 0
+}
+
+fn print_dep_tree_node(reg_root: str, dep_name: str, ver_req: str, prefix: str, is_last: bool, depth: i32) {
+    var line = String.new()
+    line.push_str(prefix)
+    if is_last {
+        line.push_str("└── \x1b[1;32m")
+    } else {
+        line.push_str("├── \x1b[1;32m")
+    }
+    line.push_str(dep_name)
+    line.push_str("\x1b[0m v")
+    let clean_v = clean_semver_req(ver_req)
+    line.push_str(clean_v.as_ptr() as str)
+    println(line.as_ptr() as str)
+
+    if depth >= 5 {
+        return
+    }
+
+    // Try finding dep_name's rad.toml in packages/ or ~/.rad/packages/
+    var sub_toml_path = String.new()
+    var p1 = String.new()
+    p1.push_str("packages/")
+    p1.push_str(dep_name)
+    p1.push_str("/rad.toml")
+    if file_exists(p1.as_ptr() as str) {
+        sub_toml_path = p1
+    } else {
+        var p2 = String.new()
+        p2.push_str("packages/rad-")
+        p2.push_str(dep_name)
+        p2.push_str("/rad.toml")
+        if file_exists(p2.as_ptr() as str) {
+            sub_toml_path = p2
+        } else {
+            let env_home = getenv("HOME")
+            if (env_home as usize) != 0usize {
+                var p3a = String.new()
+                p3a.push_str(env_home as str)
+                p3a.push_str("/.rad/lib/rad/")
+                p3a.push_str(dep_name)
+                p3a.push_str("/rad.toml")
+                if file_exists(p3a.as_ptr() as str) {
+                    sub_toml_path = p3a
+                } else {
+                    var p4a = String.new()
+                    p4a.push_str(env_home as str)
+                    p4a.push_str("/.rad/lib/rad/rad-")
+                    p4a.push_str(dep_name)
+                    p4a.push_str("/rad.toml")
+                    if file_exists(p4a.as_ptr() as str) {
+                        sub_toml_path = p4a
+                    } else {
+                        var p3 = String.new()
+                        p3.push_str(env_home as str)
+                        p3.push_str("/.rad/packages/")
+                        p3.push_str(dep_name)
+                        p3.push_str("/rad.toml")
+                        if file_exists(p3.as_ptr() as str) {
+                            sub_toml_path = p3
+                        } else {
+                            var p4 = String.new()
+                            p4.push_str(env_home as str)
+                            p4.push_str("/.rad/packages/rad-")
+                            p4.push_str(dep_name)
+                            p4.push_str("/rad.toml")
+                            if file_exists(p4.as_ptr() as str) {
+                                sub_toml_path = p4
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if sub_toml_path.len() == 0usize {
+        return
+    }
+
+    let sub_toml_content = read_file_str(sub_toml_path.as_ptr() as str)
+    if sub_toml_content.len() == 0usize {
+        return
+    }
+
+    let sub_parsed = TomlValue.parse(sub_toml_content.as_ptr() as str)
+    match sub_parsed {
+        Result.Ok(sub_doc) => {
+            let sub_deps = sub_doc.get_table("dependencies")
+            match sub_deps {
+                Option.Some(s_tbl) => {
+                    var child_prefix = String.new()
+                    child_prefix.push_str(prefix)
+                    if is_last {
+                        child_prefix.push_str("    ")
+                    } else {
+                        child_prefix.push_str("│   ")
+                    }
+                    var j = 0usize
+                    while j < s_tbl.table_val.len {
+                        let c_last = (j + 1usize == s_tbl.table_val.len)
+                        let c_member = s_tbl.table_val.ptr[j]
+                        let c_name = c_member.key.as_ptr() as str
+                        var c_ver = ""
+                        if c_member.val.kind == TOML_STRING {
+                            c_ver = c_member.val.as_str()
+                        } else if c_member.val.kind == TOML_TABLE {
+                            c_ver = c_member.val.get_str("version")
+                        }
+                        print_dep_tree_node(reg_root, c_name, c_ver, child_prefix.as_ptr() as str, c_last, depth + 1)
+                        j = j + 1usize
+                    }
+                },
+                _ => {},
+            }
+        },
+        _ => {},
+    }
+}
+
+fn cmd_tree() -> i32 {
+    let toml = read_file_str("rad.toml")
+    if toml.len() == 0usize {
+        println("error: could not find `rad.toml` in current directory")
+        return 1
+    }
+
+    let parsed_res = TomlValue.parse(toml.as_ptr() as str)
+    var proj_name = "app"
+    var proj_ver = "0.1.0"
+    match parsed_res {
+        Result.Ok(doc) => {
+            let n = doc.get_str("package.name")
+            if str_len(n) > 0usize { proj_name = n }
+            let v = doc.get_str("package.version")
+            if str_len(v) > 0usize { proj_ver = v }
+
+            var root_hdr = String.new()
+            root_hdr.push_str("\x1b[1;36m")
+            root_hdr.push_str(proj_name)
+            root_hdr.push_str(" v")
+            root_hdr.push_str(proj_ver)
+            root_hdr.push_str("\x1b[0m")
+            println(root_hdr.as_ptr() as str)
+
+            let dep_opt = doc.get_table("dependencies")
+            match dep_opt {
+                Option.Some(dep_tbl) => {
+                    let reg_root = get_registry_root()
+                    var i = 0usize
+                    while i < dep_tbl.table_val.len {
+                        let is_last = (i + 1usize == dep_tbl.table_val.len)
+                        let dep_member = dep_tbl.table_val.ptr[i]
+                        let d_name = dep_member.key.as_ptr() as str
+                        var d_ver = ""
+                        if dep_member.val.kind == TOML_STRING {
+                            d_ver = dep_member.val.as_str()
+                        } else if dep_member.val.kind == TOML_TABLE {
+                            let git_url = dep_member.val.get_str("git")
+                            if str_len(git_url) > 0usize {
+                                d_ver = "git"
+                            } else {
+                                d_ver = dep_member.val.get_str("version")
+                            }
+                        }
+                        print_dep_tree_node(reg_root.as_ptr() as str, d_name, d_ver, "", is_last, 0)
+                        i = i + 1usize
+                    }
+                },
+                _ => {},
+            }
+        },
+        Result.Err(e) => {
+            println("error: failed to parse rad.toml:")
+            println(e.as_ptr() as str)
+            return 1
+        }
+    }
+    return 0
+}
+
+fn cmd_outdated() -> i32 {
+    let toml = read_file_str("rad.toml")
+    if toml.len() == 0usize {
+        println("error: could not find `rad.toml` in current directory")
+        return 1
+    }
+
+    let reg_root = sync_registry()
+    if reg_root.len() == 0usize {
+        println("error: unable to access package registry")
+        return 1
+    }
+
+    let lines = split_source_lines(toml)
+    var in_dep = false
+    var any_outdated = false
+
+    var li = 0usize
+    while li < lines.len {
+        let l = lines.ptr[li].as_ptr() as str
+        let trimmed = trim_line_start(l)
+        if str_starts_with(trimmed, "[dependencies]") {
+            in_dep = true
+        } else if str_starts_with(trimmed, "[") {
+            in_dep = false
+        } else if in_dep && str_len(trimmed) > 0usize && !str_starts_with(trimmed, "#") {
+            let dep_name = parse_dep_name(l)
+            let dep_ver = parse_dep_version(l)
+            if dep_name.len() > 0usize {
+                let d_name = dep_name.as_ptr() as str
+                let cur_ver = clean_semver_req(dep_ver.as_ptr() as str)
+                let latest_ver = get_package_latest_version(reg_root.as_ptr() as str, d_name)
+
+                let cmp = compare_semver(cur_ver.as_ptr() as str, latest_ver.as_ptr() as str)
+                if cmp < 0 {
+                    any_outdated = true
+                    var out = String.new()
+                    out.push_str("  \x1b[33m➜\x1b[0m ")
+                    out.push_str(d_name)
+                    out.push_str(": v")
+                    out.push_str(cur_ver.as_ptr() as str)
+                    out.push_str(" -> \x1b[1;32mv")
+                    out.push_str(latest_ver.as_ptr() as str)
+                    out.push_str("\x1b[0m (update available)")
+                    println(out.as_ptr() as str)
+                }
+            }
+        }
+        li = li + 1usize
+    }
+
+    if !any_outdated {
+        println("  \x1b[1;32m✓\x1b[0m All dependencies are up to date.")
+    }
+    return 0
+}
+
+fn cmd_cache(argc: i32, argv: *raw *raw u8) -> i32 {
+    var sub = "list"
+    if argc >= 3 {
+        sub = argv[2] as str
+    }
+
+    let env_home = getenv("HOME")
+    if (env_home as usize) == 0usize {
+        println("error: $HOME not defined")
+        return 1
+    }
+
+    var cache_dir = String.new()
+    cache_dir.push_str(env_home as str)
+    cache_dir.push_str("/.rad/cache")
+
+    if str_eq(sub, "clean") {
+        var rm_cmd = String.new()
+        rm_cmd.push_str("rm -rf ")
+        rm_cmd.push_str(cache_dir.as_ptr() as str)
+        rm_cmd.push_str("/*")
+        let _r = system(rm_cmd.as_ptr() as str)
+        println("  \x1b[1;32m✓\x1b[0m Package cache cleared successfully.")
+        return 0
+    }
+
+    println("\x1b[1;36mPackage Cache Location:\x1b[0m")
+    var loc = String.new()
+    loc.push_str("  ")
+    loc.push_str(cache_dir.as_ptr() as str)
+    println(loc.as_ptr() as str)
+
+    var ls_cmd = String.new()
+    ls_cmd.push_str("ls -l ")
+    ls_cmd.push_str(cache_dir.as_ptr() as str)
+    ls_cmd.push_str("/packages 2>/dev/null || echo '  (cache is empty)'")
+    let _l = system(ls_cmd.as_ptr() as str)
+    return 0
+}

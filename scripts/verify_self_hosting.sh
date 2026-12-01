@@ -37,7 +37,9 @@ RADC_SRCS=(
     "${RADC_DIR}/codegen_expr_ops.rad"
     "${RADC_DIR}/codegen_expr_access.rad"
     "${RADC_DIR}/codegen_call.rad"
+    "${RADC_DIR}/codegen_call_method.rad"
     "${RADC_DIR}/codegen_stmt.rad"
+    "${RADC_DIR}/codegen_stmt_control.rad"
     "${RADC_DIR}/codegen_sema.rad"
     "${RADC_DIR}/linker.rad"
 )

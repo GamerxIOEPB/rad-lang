@@ -18,7 +18,9 @@ import codegen_expr;
 import codegen_expr_ops;
 import codegen_expr_access;
 import codegen_call;
+import codegen_call_method;
 import codegen_stmt;
+import codegen_stmt_control;
 import codegen_sema;
 import linker;
 

@@ -2,7 +2,7 @@
 
 ## 15.1 Official VS Code Extension: Rad Utils
 
-The official Visual Studio Code extension for Rad is **Rad Utils** (located in [`editors/vscode-rad`](file:///home/abhinav/Projects/rad/editors/vscode-rad)). Rad Utils elevates Rad from basic syntax highlighting to a complete, first-class IDE experience powered directly by the self-contained `rad lsp` language server.
+The official Visual Studio Code extension for Rad is **Rad Utils** (located in [`extensions/vscode-rad`](../../extensions/vscode-rad)). Rad Utils elevates Rad from basic syntax highlighting to a complete, first-class IDE experience powered directly by the self-contained `rad lsp` language server.
 
 ### Key Capabilities
 
@@ -17,18 +17,19 @@ The official Visual Studio Code extension for Rad is **Rad Utils** (located in [
    - Problems panel integration with accurate source line and character ranges.
 
 3. **Intelligent Autocompletion**:
-   - Keyword completions (`fn`, `let`, `var`, `struct`, `impl`, `while`, `import`, `extern`, etc.).
+   - Keyword completions (`fn`, `let`, `var`, `struct`, `impl`, `enum`, `trait`, `type`, `async`, `await`, `dyn`, `while`, `import`, `extern`, etc.).
    - Built-in primitive types (`i8`, `i16`, `i32`, `i64`, `u8`, `u16`, `u32`, `u64`, `f32`, `f64`, `bool`, `str`, `usize`, `isize`).
-   - Local and module-level function and variable symbol suggestions.
+   - Local, `pub`, and imported module symbols (`mod::item` qualified completion).
 
 4. **Hover Documentation**:
-   - Hover over keywords, primitives, and function signatures to view concise type and role explanations.
+   - Hover over keywords, primitives, and local or cross-module declarations to view multiline `///` docstrings and signatures.
 
-5. **Go-to-Definition**:
-   - Jump directly from function calls to their top-level function declarations across the active file (`F12` or `Ctrl+Click`).
+5. **Go-to-Definition & Find All References**:
+   - Jump directly from function/type calls to declarations in the active file or across imported modules and `mod::item` qualified paths (`F12` or `Ctrl+Click`).
+   - Find all occurrences across the active file and imported modules via `textDocument/references`, and rename symbols safely via `textDocument/rename`.
 
 6. **Document Outline & Symbol Navigation**:
-   - Populates VS Code's Outline view and Breadcrumbs with declared functions and structs.
+   - Populates VS Code's Outline view and Breadcrumbs with functions, structs, enums, traits, type aliases, and constants (including `pub` items).
    - Jump between symbols using `Ctrl+Shift+O`.
 
 7. **Native Code Formatting (`rad fmt`)**:
@@ -43,17 +44,17 @@ The official Visual Studio Code extension for Rad is **Rad Utils** (located in [
 ### Installing Rad Utils
 
 #### From VSIX Package:
-Download or locate the compiled `rad-utils-0.2.3.vsix` package and install it via the VS Code CLI:
+Download or locate the compiled `rad-utils-0.2.5.vsix` package and install it via the VS Code CLI:
 
 ```bash
-code --install-extension rad-utils-0.2.3.vsix
+code --install-extension rad-utils-0.2.5.vsix
 ```
 
 Alternatively, in VS Code:
 1. Open the Extensions view (`Ctrl+Shift+X`).
 2. Click the `...` (Views and More Actions) menu in the top right.
 3. Select **Install from VSIX...**
-4. Choose `rad-utils-0.2.3.vsix`.
+4. Choose `rad-utils-0.2.5.vsix`.
 
 ---
 
@@ -112,7 +113,7 @@ rad fmt --stdout src/main.rad
 
 ## 15.3 Tree-Sitter Grammar
 
-For editors supporting Tree-Sitter (such as Neovim, Emacs, Helix, and Zed), Rad provides an official Tree-Sitter parser grammar in [`editors/tree-sitter-rad`](file:///home/abhinav/Projects/rad/editors/tree-sitter-rad):
+For editors supporting Tree-Sitter (such as Neovim, Emacs, Helix, and Zed), Rad provides an official Tree-Sitter parser grammar in [`extensions/tree-sitter-rad`](../../extensions/tree-sitter-rad):
 
 - `grammar.js`: Precise formal syntax specification.
 - `queries/highlights.scm`: Syntax tree highlighting queries.
@@ -128,7 +129,7 @@ local parser_config = require("nvim-treesitter.parsers").get_parser_configs()
 parser_config.rad = {
   install_info = {
     url = "https://github.com/GamerxIOEPB/rad-lang",
-    files = {"editors/tree-sitter-rad/src/parser.c"},
+    files = {"extensions/tree-sitter-rad/src/parser.c"},
     branch = "main",
   },
   filetype = "rad",

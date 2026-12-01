@@ -66,9 +66,9 @@ jobs:
           echo "$HOME/.rad/bin" >> "$GITHUB_PATH"
           echo "LD_LIBRARY_PATH=$HOME/.rad/lib/llvm:$(llvm-config --libdir):${LD_LIBRARY_PATH:-}" >> "$GITHUB_ENV"
 
-      - name: Build Self-Hosted Compiler
+      - name: Build Self-Hosted Compiler & Package Manager
         run: |
-          make radc \
+          make radc rad \
             RADC="$HOME/.rad/bin/radc" \
             PREFIX="$HOME/.rad" \
             LLVM_CXXFLAGS="$(llvm-config --cxxflags)" \

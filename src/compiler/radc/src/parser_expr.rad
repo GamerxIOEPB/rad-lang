@@ -157,6 +157,15 @@ impl Parser {
                     expr_code.push_byte(0u8)
 
                     let sub_tokens = lex_source(expr_code)
+                    var sti = 0usize
+                    while sti < sub_tokens.len {
+                        let orig_sl = sub_tokens.ptr[sti].line
+                        sub_tokens.ptr[sti].line = orig_sl + start_line - 1i64
+                        if orig_sl == 1i64 {
+                            sub_tokens.ptr[sti].col = sub_tokens.ptr[sti].col + start_col + 2i64 + (i as i64)
+                        }
+                        sti = sti + 1usize
+                    }
                     let saved_tokens = self.tokens
                     let saved_pos = self.pos
                     self.tokens = sub_tokens

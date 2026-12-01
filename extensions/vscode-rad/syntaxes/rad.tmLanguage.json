@@ -95,7 +95,7 @@
       "patterns": [
         {
           "name": "keyword.control.rad",
-          "match": "\\b(if|else|while|for|in|match|return|defer)\\b"
+          "match": "\\b(if|else|while|for|in|match|return|defer|break|continue|await)\\b"
         },
         {
           "name": "keyword.declaration.rad",
@@ -103,7 +103,7 @@
         },
         {
           "name": "keyword.other.rad",
-          "match": "\\b(let|var|take|ref|mut|pub|unsafe|async|import|from|as)\\b"
+          "match": "\\b(let|var|const|take|ref|mut|pub|unsafe|async|dyn|import|from|as)\\b"
         },
         {
           "name": "constant.language.boolean.rad",

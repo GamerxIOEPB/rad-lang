@@ -65,7 +65,9 @@ RADC_SRCS := \
     $(RADC_DIR)/codegen_expr_ops.rad \
     $(RADC_DIR)/codegen_expr_access.rad \
     $(RADC_DIR)/codegen_call.rad \
+    $(RADC_DIR)/codegen_call_method.rad \
     $(RADC_DIR)/codegen_stmt.rad \
+    $(RADC_DIR)/codegen_stmt_control.rad \
     $(RADC_DIR)/codegen_sema.rad \
     $(RADC_DIR)/linker.rad
 
@@ -77,6 +79,7 @@ RAD_SRCS := \
     $(RADPM_DIR)/cmd_project.rad \
     $(RADPM_DIR)/pkg_registry.rad \
     $(RADPM_DIR)/cmd_pkg.rad \
+    $(RADPM_DIR)/cmd_pkg_inspect.rad \
     $(RADPM_DIR)/cmd_build.rad \
     $(RADPM_DIR)/cmd_doctor.rad \
     $(RADPM_DIR)/test.rad \
@@ -138,8 +141,8 @@ quality-test: $(BIN_RADC)
 self-host-check: $(BIN_RADC)
 	@RADC="$(abspath $(BIN_RADC))" bash scripts/verify_self_hosting.sh
 
-test: $(BIN_RADC)
-	@RADC="$(abspath $(BIN_RADC))" bash tests/quality/run_all.sh
+test: $(BIN_RADC) $(BIN_RAD)
+	@RADC="$(abspath $(BIN_RADC))" RAD="$(abspath $(BIN_RAD))" bash tests/quality/run_all.sh
 
 arcade: $(BIN_RADC)
 	@echo "==> Building Rad Arcade games (pure native single-file imports)..."

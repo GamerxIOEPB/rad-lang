@@ -70,7 +70,7 @@ rad check
 ```
 
 ### 4. `rad build`
-Compiles the project into an executable or library artifact using `radc`'s embedded LLVM and LLD engine:
+Compiles the project into an executable or library artifact using `radc`'s embedded LLVM and LLD engine. If a `rad.lock` lockfile is present, `rad build` automatically verifies each locked package checksum against the configured registry (`RAD_REGISTRY_PATH` or cached registry index) and aborts on any mismatch:
 
 ```bash
 # Debug build (places output in target/debug/main)

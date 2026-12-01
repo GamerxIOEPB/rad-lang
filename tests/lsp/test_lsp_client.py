@@ -71,6 +71,7 @@ def main():
         assert capabilities.get("textDocumentSync") == 1, "textDocumentSync capability missing"
         assert capabilities.get("hoverProvider") is True, "hoverProvider missing"
         assert capabilities.get("definitionProvider") is True, "definitionProvider missing"
+        assert capabilities.get("referencesProvider") is True, "referencesProvider missing"
         assert capabilities.get("documentSymbolProvider") is True, "documentSymbolProvider missing"
         assert capabilities.get("documentFormattingProvider") is True, "documentFormattingProvider missing"
         assert "completionProvider" in capabilities, "completionProvider missing"
@@ -202,11 +203,173 @@ def main():
         assert "fn add(a: i64, b: i64) -> i64 {" in new_text
         print("    [✓] `textDocument/formatting` returned correctly formatted text")
 
+        # 8. Test multi-file `textDocument/definition` & multiline `///` `textDocument/hover`
+        print("==> [8/8] Testing multi-file `textDocument/definition` & docstring `textDocument/hover`...")
+        import os
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmpdir:
+            helper_path = os.path.join(tmpdir, "helper.rad")
+            main_path = os.path.join(tmpdir, "main.rad")
+            with open(helper_path, "w") as hf:
+                hf.write(
+                    "/// Computes the sum of two integers.\n"
+                    "/// Returns a + b.\n"
+                    "pub fn compute_sum(a: i64, b: i64) -> i64 {\n"
+                    "    return a + b\n"
+                    "}\n"
+                    "pub fn compute_sum_extra() -> i64 { return 0 }\n"
+                )
+            main_code = (
+                "import helper;\n"
+                "/// Local greeting helper.\n"
+                "fn greet_user() -> i64 { return 1 }\n"
+                "fn greet_user_v2() -> i64 { return 2 }\n"
+                "fn main() {\n"
+                "    let x = helper::compute_sum(1, 2)\n"
+                "    let y = greet_user()\n"
+                "}\n"
+            )
+            with open(main_path, "w") as mf:
+                mf.write(main_code)
+
+            main_uri = f"file://{main_path}"
+            helper_uri = f"file://{helper_path}"
+            send_rpc(proc, {
+                "jsonrpc": "2.0",
+                "method": "textDocument/didOpen",
+                "params": {
+                    "textDocument": {
+                        "uri": main_uri,
+                        "languageId": "rad",
+                        "version": 1,
+                        "text": main_code
+                    }
+                }
+            })
+            diag_m = read_rpc(proc)
+            assert diag_m.get("method") == "textDocument/publishDiagnostics"
+
+            # 8a. Cross-file definition for `helper::compute_sum` on line 5
+            send_rpc(proc, {
+                "jsonrpc": "2.0",
+                "id": 7,
+                "method": "textDocument/definition",
+                "params": {
+                    "textDocument": {"uri": main_uri},
+                    "position": {"line": 5, "character": 22}
+                }
+            })
+            def_resp = read_rpc(proc)
+            assert def_resp.get("id") == 7
+            def_res = def_resp.get("result")
+            assert def_res is not None, f"Expected definition result, got None"
+            assert def_res.get("uri") == helper_uri, f"Expected {helper_uri}, got {def_res.get('uri')}"
+            assert def_res.get("range", {}).get("start", {}).get("line") == 2
+            print("    [✓] Multi-file `textDocument/definition` resolved `helper::compute_sum`")
+
+            # 8b. Cross-file multiline docstring hover for `helper::compute_sum`
+            send_rpc(proc, {
+                "jsonrpc": "2.0",
+                "id": 8,
+                "method": "textDocument/hover",
+                "params": {
+                    "textDocument": {"uri": main_uri},
+                    "position": {"line": 5, "character": 22}
+                }
+            })
+            h_cross = read_rpc(proc)
+            assert h_cross.get("id") == 8
+            h_cross_val = h_cross.get("result", {}).get("contents", {}).get("value", "")
+            assert "Computes the sum of two integers." in h_cross_val
+            assert "Returns a + b." in h_cross_val
+            assert "pub fn compute_sum(a: i64, b: i64) -> i64" in h_cross_val
+            print("    [✓] Cross-file `textDocument/hover` returned multiline docstrings & signature")
+
+            # 8c. Local hover with word-boundary check (`greet_user` vs `greet_user_v2`)
+            send_rpc(proc, {
+                "jsonrpc": "2.0",
+                "id": 9,
+                "method": "textDocument/hover",
+                "params": {
+                    "textDocument": {"uri": main_uri},
+                    "position": {"line": 6, "character": 14}
+                }
+            })
+            h_local = read_rpc(proc)
+            assert h_local.get("id") == 9
+            h_local_val = h_local.get("result", {}).get("contents", {}).get("value", "")
+            assert "Local greeting helper." in h_local_val
+            assert "fn greet_user()" in h_local_val
+            assert "greet_user_v2" not in h_local_val
+            print("    [✓] Local `textDocument/hover` respected word boundaries")
+
+            # 8d. Cross-file `textDocument/references` for `compute_sum`
+            send_rpc(proc, {
+                "jsonrpc": "2.0",
+                "id": 10,
+                "method": "textDocument/references",
+                "params": {
+                    "textDocument": {"uri": main_uri},
+                    "position": {"line": 5, "character": 22}
+                }
+            })
+            ref_resp = read_rpc(proc)
+            assert ref_resp.get("id") == 10
+            refs = ref_resp.get("result", [])
+            ref_uris = [r.get("uri") for r in refs]
+            assert main_uri in ref_uris and helper_uri in ref_uris, f"Expected both URIs in refs, got {ref_uris}"
+            print("    [✓] `textDocument/references` found cross-file occurrences")
+
+            # 8e. `textDocument/documentSymbol` includes `pub fn` and `enum`
+            send_rpc(proc, {
+                "jsonrpc": "2.0",
+                "method": "textDocument/didOpen",
+                "params": {
+                    "textDocument": {
+                        "uri": helper_uri,
+                        "languageId": "rad",
+                        "version": 1,
+                        "text": (
+                            "pub enum Mode { Fast, Safe }\n"
+                            "pub fn compute_sum(a: i64, b: i64) -> i64 { return a + b }\n"
+                        )
+                    }
+                }
+            })
+            _ = read_rpc(proc)
+            send_rpc(proc, {
+                "jsonrpc": "2.0",
+                "id": 11,
+                "method": "textDocument/documentSymbol",
+                "params": {"textDocument": {"uri": helper_uri}}
+            })
+            hsym_resp = read_rpc(proc)
+            assert hsym_resp.get("id") == 11
+            hsym_names = [s.get("name") for s in hsym_resp.get("result", [])]
+            assert "Mode" in hsym_names and "compute_sum" in hsym_names, f"Missing symbols: {hsym_names}"
+            print("    [✓] `textDocument/documentSymbol` reported `pub enum` and `pub fn`")
+
+            # 8f. Qualified `helper::` completion
+            send_rpc(proc, {
+                "jsonrpc": "2.0",
+                "id": 12,
+                "method": "textDocument/completion",
+                "params": {
+                    "textDocument": {"uri": main_uri},
+                    "position": {"line": 5, "character": 20}
+                }
+            })
+            qcomp_resp = read_rpc(proc)
+            assert qcomp_resp.get("id") == 12
+            qcomp_labels = [it.get("label") for it in qcomp_resp.get("result", [])]
+            assert "compute_sum" in qcomp_labels and "compute_sum_extra" in qcomp_labels
+            print("    [✓] Qualified `helper::` `textDocument/completion` returned module symbols")
+
         # Shutdown & exit
         print("==> Testing `shutdown` and `exit`...")
-        send_rpc(proc, {"jsonrpc": "2.0", "id": 6, "method": "shutdown", "params": {}})
+        send_rpc(proc, {"jsonrpc": "2.0", "id": 13, "method": "shutdown", "params": {}})
         shut_resp = read_rpc(proc)
-        assert shut_resp.get("id") == 6
+        assert shut_resp.get("id") == 13
         assert shut_resp.get("result") is None
 
         send_rpc(proc, {"jsonrpc": "2.0", "method": "exit", "params": {}})
@@ -215,7 +378,7 @@ def main():
         print("    [✓] Clean LSP server exit code 0")
 
         print("\n=======================================================")
-        print("ALL 7 RAD LANGUAGE SERVER (LSP) TESTS PASSED CLEANLY!")
+        print("ALL 8 RAD LANGUAGE SERVER (LSP) TESTS PASSED CLEANLY!")
         print("=======================================================")
 
     finally:

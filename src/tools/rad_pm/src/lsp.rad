@@ -294,6 +294,7 @@ fn handle_initialize(id: i64) {
     res.push_str("\"hoverProvider\":true,")
     res.push_str("\"completionProvider\":{\"resolveProvider\":false,\"triggerCharacters\":[\".\",\":\"]},")
     res.push_str("\"definitionProvider\":true,")
+    res.push_str("\"referencesProvider\":true,")
     res.push_str("\"documentSymbolProvider\":true,")
     res.push_str("\"renameProvider\":true,")
     res.push_str("\"documentFormattingProvider\":true")
@@ -697,6 +698,98 @@ fn get_symbol_at_position(text: String, target_line: i64, target_col: i64) -> St
     return sym
 }
 
+fn lsp_line_matches_decl(l: str, search_sym: str) -> i64 {
+    var t = trim_line_start(l)
+    if str_starts_with(t, "pub ") {
+        t = (t as usize + 4usize) as str
+        t = trim_line_start(t)
+    }
+
+    var decl_offset = 0usize
+    if str_starts_with(t, "fn ") {
+        decl_offset = 3usize
+    } else if str_starts_with(t, "struct ") {
+        decl_offset = 7usize
+    } else if str_starts_with(t, "const ") {
+        decl_offset = 6usize
+    } else if str_starts_with(t, "enum ") {
+        decl_offset = 5usize
+    } else if str_starts_with(t, "type ") {
+        decl_offset = 5usize
+    } else if str_starts_with(t, "trait ") {
+        decl_offset = 6usize
+    } else if str_starts_with(t, "let ") {
+        decl_offset = 4usize
+    } else if str_starts_with(t, "var ") {
+        decl_offset = 4usize
+    } else {
+        return -1i64
+    }
+
+    let rest = trim_line_start((t as usize + decl_offset) as str)
+    if str_starts_with(rest, search_sym) {
+        let rlen = str_len(rest)
+        let slen = str_len(search_sym)
+        let rp: *raw u8 = rest as *raw u8
+        if rlen == slen || !is_alnum_or_underscore(rp[slen]) {
+            return ((rest as usize) - (l as usize)) as i64
+        }
+    }
+    return -1i64
+}
+
+fn lsp_collect_doc_comments(lines: Vec<String>, decl_line: usize) -> String {
+    var doc_start = decl_line
+    while doc_start > 0usize {
+        let prev = trim_line_start(lines.ptr[doc_start - 1usize].as_ptr() as str)
+        if str_starts_with(prev, "///") || str_starts_with(prev, "//") {
+            doc_start = doc_start - 1usize
+        } else {
+            break
+        }
+    }
+    var out = String.new()
+    var dci = doc_start
+    while dci < decl_line {
+        let dl = trim_line_start(lines.ptr[dci].as_ptr() as str)
+        var cbody = dl
+        if str_starts_with(cbody, "///") {
+            cbody = (cbody as usize + 3usize) as str
+        } else if str_starts_with(cbody, "//") {
+            cbody = (cbody as usize + 2usize) as str
+        }
+        if str_starts_with(cbody, " ") {
+            cbody = (cbody as usize + 1usize) as str
+        }
+        out.push_str(cbody)
+        out.push_str("\n")
+        dci = dci + 1usize
+    }
+    if dci > doc_start {
+        out.push_str("\n")
+    }
+    return out
+}
+
+fn lsp_format_hover_for_lines(lines: Vec<String>, search_sym: str, var md: String) -> bool {
+    var li = 0usize
+    while li < lines.len {
+        let l = lines.ptr[li].as_ptr() as str
+        if lsp_line_matches_decl(l, search_sym) >= 0i64 {
+            let docs = lsp_collect_doc_comments(lines, li)
+            if docs.len() > 0usize {
+                md.push_str(docs.as_ptr() as str)
+            }
+            md.push_str("```rad\n")
+            md.push_str(trim_line_start(l))
+            md.push_str("\n```")
+            return true
+        }
+        li = li + 1usize
+    }
+    return false
+}
+
 // Hover handler
 fn handle_hover(id: i64, uri: str, doc_text: String, line: i64, col: i64) {
     let sym = get_symbol_at_position(doc_text, line, col)
@@ -821,89 +914,7 @@ fn handle_hover(id: i64, uri: str, doc_text: String, line: i64, col: i64) {
         let lines = split_source_lines(doc_text)
 
         if mod_qual.len() == 0usize {
-            var li = 0usize
-            while li < lines.len {
-                let l = lines.ptr[li].as_ptr() as str
-                let raw_t = trim_line_start(l)
-                var t = raw_t
-                if str_starts_with(t, "pub ") {
-                    t = (t as usize + 4usize) as str
-                    t = trim_line_start(t)
-                }
-
-                var is_decl = false
-                var decl_offset = 0usize
-                if str_starts_with(t, "fn ") {
-                    is_decl = true
-                    decl_offset = 3usize
-                } else if str_starts_with(t, "struct ") {
-                    is_decl = true
-                    decl_offset = 7usize
-                } else if str_starts_with(t, "const ") {
-                    is_decl = true
-                    decl_offset = 6usize
-                } else if str_starts_with(t, "enum ") {
-                    is_decl = true
-                    decl_offset = 5usize
-                } else if str_starts_with(t, "type ") {
-                    is_decl = true
-                    decl_offset = 5usize
-                } else if str_starts_with(t, "trait ") {
-                    is_decl = true
-                    decl_offset = 6usize
-                } else if str_starts_with(t, "let ") {
-                    is_decl = true
-                    decl_offset = 4usize
-                } else if str_starts_with(t, "var ") {
-                    is_decl = true
-                    decl_offset = 4usize
-                }
-
-                if is_decl {
-                    let rest = trim_line_start((t as usize + decl_offset) as str)
-                    if str_starts_with(rest, search_sym) {
-                        let rlen = str_len(rest)
-                        let slen = str_len(search_sym)
-                        let rp: *raw u8 = rest as *raw u8
-                        if rlen == slen || !is_alnum_or_underscore(rp[slen]) {
-                            var doc_start = li
-                            while doc_start > 0usize {
-                                let prev = trim_line_start(lines.ptr[doc_start - 1usize].as_ptr() as str)
-                                if str_starts_with(prev, "///") || str_starts_with(prev, "//") {
-                                    doc_start = doc_start - 1usize
-                                } else {
-                                    break
-                                }
-                            }
-                            var dci = doc_start
-                            while dci < li {
-                                let dl = trim_line_start(lines.ptr[dci].as_ptr() as str)
-                                var cbody = dl
-                                if str_starts_with(cbody, "///") {
-                                    cbody = (cbody as usize + 3usize) as str
-                                } else if str_starts_with(cbody, "//") {
-                                    cbody = (cbody as usize + 2usize) as str
-                                }
-                                if str_starts_with(cbody, " ") {
-                                    cbody = (cbody as usize + 1usize) as str
-                                }
-                                md.push_str(cbody)
-                                md.push_str("\n")
-                                dci = dci + 1usize
-                            }
-                            if dci > doc_start {
-                                md.push_str("\n")
-                            }
-                            md.push_str("```rad\n")
-                            md.push_str(raw_t)
-                            md.push_str("\n```")
-                            found_decl = true
-                            break
-                        }
-                    }
-                }
-                li = li + 1usize
-            }
+            found_decl = lsp_format_hover_for_lines(lines, search_sym, md)
         }
 
         // Cross-file fallback if not found locally or if qualified
@@ -913,88 +924,7 @@ fn handle_hover(id: i64, uri: str, doc_text: String, line: i64, col: i64) {
                 if cand_chosen.len() > 0usize {
                     let other_doc = read_file_str(cand_chosen.as_ptr() as str)
                     let other_lines = split_source_lines(other_doc)
-                    var oli = 0usize
-                    while oli < other_lines.len {
-                        let ol = other_lines.ptr[oli].as_ptr() as str
-                        let raw_ot = trim_line_start(ol)
-                        var ot = raw_ot
-                        if str_starts_with(ot, "pub ") {
-                            ot = (ot as usize + 4usize) as str
-                            ot = trim_line_start(ot)
-                        }
-                        var is_decl = false
-                        var decl_offset = 0usize
-                        if str_starts_with(ot, "fn ") {
-                            is_decl = true
-                            decl_offset = 3usize
-                        } else if str_starts_with(ot, "struct ") {
-                            is_decl = true
-                            decl_offset = 7usize
-                        } else if str_starts_with(ot, "const ") {
-                            is_decl = true
-                            decl_offset = 6usize
-                        } else if str_starts_with(ot, "enum ") {
-                            is_decl = true
-                            decl_offset = 5usize
-                        } else if str_starts_with(ot, "type ") {
-                            is_decl = true
-                            decl_offset = 5usize
-                        } else if str_starts_with(ot, "trait ") {
-                            is_decl = true
-                            decl_offset = 6usize
-                        } else if str_starts_with(ot, "let ") {
-                            is_decl = true
-                            decl_offset = 4usize
-                        } else if str_starts_with(ot, "var ") {
-                            is_decl = true
-                            decl_offset = 4usize
-                        }
-
-                        if is_decl {
-                            let rest = trim_line_start((ot as usize + decl_offset) as str)
-                            if str_starts_with(rest, search_sym) {
-                                let rlen = str_len(rest)
-                                let slen = str_len(search_sym)
-                                let rp: *raw u8 = rest as *raw u8
-                                if rlen == slen || !is_alnum_or_underscore(rp[slen]) {
-                                    var doc_start = oli
-                                    while doc_start > 0usize {
-                                        let prev = trim_line_start(other_lines.ptr[doc_start - 1usize].as_ptr() as str)
-                                        if str_starts_with(prev, "///") || str_starts_with(prev, "//") {
-                                            doc_start = doc_start - 1usize
-                                        } else {
-                                            break
-                                        }
-                                    }
-                                    var dci = doc_start
-                                    while dci < oli {
-                                        let dl = trim_line_start(other_lines.ptr[dci].as_ptr() as str)
-                                        var cbody = dl
-                                        if str_starts_with(cbody, "///") {
-                                            cbody = (cbody as usize + 3usize) as str
-                                        } else if str_starts_with(cbody, "//") {
-                                            cbody = (cbody as usize + 2usize) as str
-                                        }
-                                        if str_starts_with(cbody, " ") {
-                                            cbody = (cbody as usize + 1usize) as str
-                                        }
-                                        md.push_str(cbody)
-                                        md.push_str("\n")
-                                        dci = dci + 1usize
-                                    }
-                                    if dci > doc_start {
-                                        md.push_str("\n")
-                                    }
-                                    md.push_str("```rad\n")
-                                    md.push_str(raw_ot)
-                                    md.push_str("\n```")
-                                    found_decl = true
-                                    break
-                                }
-                            }
-                        }
-                        oli = oli + 1usize
-                    }
+                    found_decl = lsp_format_hover_for_lines(other_lines, search_sym, md)
                 }
             } else {
                 // Search imported modules
@@ -1015,88 +945,7 @@ fn handle_hover(id: i64, uri: str, doc_text: String, line: i64, col: i64) {
                         if cand_file.len() > 0usize {
                             let other_doc = read_file_str(cand_file.as_ptr() as str)
                             let other_lines = split_source_lines(other_doc)
-                            var oli = 0usize
-                            while oli < other_lines.len {
-                                let ol = other_lines.ptr[oli].as_ptr() as str
-                                let raw_ot = trim_line_start(ol)
-                                var ot = raw_ot
-                                if str_starts_with(ot, "pub ") {
-                                    ot = (ot as usize + 4usize) as str
-                                    ot = trim_line_start(ot)
-                                }
-                                var is_decl = false
-                                var decl_offset = 0usize
-                                if str_starts_with(ot, "fn ") {
-                                    is_decl = true
-                                    decl_offset = 3usize
-                                } else if str_starts_with(ot, "struct ") {
-                                    is_decl = true
-                                    decl_offset = 7usize
-                                } else if str_starts_with(ot, "const ") {
-                                    is_decl = true
-                                    decl_offset = 6usize
-                                } else if str_starts_with(ot, "enum ") {
-                                    is_decl = true
-                                    decl_offset = 5usize
-                                } else if str_starts_with(ot, "type ") {
-                                    is_decl = true
-                                    decl_offset = 5usize
-                                } else if str_starts_with(ot, "trait ") {
-                                    is_decl = true
-                                    decl_offset = 6usize
-                                } else if str_starts_with(ot, "let ") {
-                                    is_decl = true
-                                    decl_offset = 4usize
-                                } else if str_starts_with(ot, "var ") {
-                                    is_decl = true
-                                    decl_offset = 4usize
-                                }
-
-                                if is_decl {
-                                    let rest = trim_line_start((ot as usize + decl_offset) as str)
-                                    if str_starts_with(rest, search_sym) {
-                                        let rlen = str_len(rest)
-                                        let slen = str_len(search_sym)
-                                        let rp: *raw u8 = rest as *raw u8
-                                        if rlen == slen || !is_alnum_or_underscore(rp[slen]) {
-                                            var doc_start = oli
-                                            while doc_start > 0usize {
-                                                let prev = trim_line_start(other_lines.ptr[doc_start - 1usize].as_ptr() as str)
-                                                if str_starts_with(prev, "///") || str_starts_with(prev, "//") {
-                                                    doc_start = doc_start - 1usize
-                                                } else {
-                                                    break
-                                                }
-                                            }
-                                            var dci = doc_start
-                                            while dci < oli {
-                                                let dl = trim_line_start(other_lines.ptr[dci].as_ptr() as str)
-                                                var cbody = dl
-                                                if str_starts_with(cbody, "///") {
-                                                    cbody = (cbody as usize + 3usize) as str
-                                                } else if str_starts_with(cbody, "//") {
-                                                    cbody = (cbody as usize + 2usize) as str
-                                                }
-                                                if str_starts_with(cbody, " ") {
-                                                    cbody = (cbody as usize + 1usize) as str
-                                                }
-                                                md.push_str(cbody)
-                                                md.push_str("\n")
-                                                dci = dci + 1usize
-                                            }
-                                            if dci > doc_start {
-                                                md.push_str("\n")
-                                            }
-                                            md.push_str("```rad\n")
-                                            md.push_str(raw_ot)
-                                            md.push_str("\n```")
-                                            found_decl = true
-                                            break
-                                        }
-                                    }
-                                }
-                                oli = oli + 1usize
-                            }
+                            found_decl = lsp_format_hover_for_lines(other_lines, search_sym, md)
                         }
                     }
                     im_i = im_i + 1usize
@@ -1117,10 +966,185 @@ fn handle_hover(id: i64, uri: str, doc_text: String, line: i64, col: i64) {
     lsp_send_result(id, res.as_ptr() as str)
 }
 
+struct LspDeclInfo {
+    name: String,
+    col: usize,
+    kind: i32,
+    detail: String,
+    valid: bool,
+}
+
+fn lsp_parse_decl_line(l: str) -> LspDeclInfo {
+    let raw_t = trim_line_start(l)
+    let indent_offset = ((raw_t as usize) - (l as usize)) as usize
+    var t = raw_t
+    var pub_offset = 0usize
+    if str_starts_with(t, "pub ") {
+        let after_pub = trim_line_start((t as usize + 4usize) as str)
+        pub_offset = ((after_pub as usize) - (raw_t as usize)) as usize
+        t = after_pub
+    }
+
+    var prefix_len = 0usize
+    var kind_num = 12
+    var detail_s = "function"
+    if str_starts_with(t, "fn ") {
+        prefix_len = 3usize
+        kind_num = 12
+        detail_s = "function"
+    } else if str_starts_with(t, "struct ") {
+        prefix_len = 7usize
+        kind_num = 23
+        detail_s = "struct"
+    } else if str_starts_with(t, "const ") {
+        prefix_len = 6usize
+        kind_num = 14
+        detail_s = "constant"
+    } else if str_starts_with(t, "enum ") {
+        prefix_len = 5usize
+        kind_num = 10
+        detail_s = "enum"
+    } else if str_starts_with(t, "trait ") {
+        prefix_len = 6usize
+        kind_num = 11
+        detail_s = "trait"
+    } else if str_starts_with(t, "type ") {
+        prefix_len = 5usize
+        kind_num = 26
+        detail_s = "type alias"
+    } else {
+        return LspDeclInfo {
+            name: String.new(),
+            col: 0usize,
+            kind: 0,
+            detail: String.new(),
+            valid: false,
+        }
+    }
+
+    let p: *raw u8 = t as *raw u8
+    let t_len = str_len(t)
+    var start = prefix_len
+    while start < t_len && is_whitespace_char(p[start]) {
+        start = start + 1usize
+    }
+    var end = start
+    while end < t_len && is_alnum_or_underscore(p[end]) {
+        end = end + 1usize
+    }
+    if end <= start {
+        return LspDeclInfo {
+            name: String.new(),
+            col: 0usize,
+            kind: 0,
+            detail: String.new(),
+            valid: false,
+        }
+    }
+
+    var out_name = String.new()
+    var k = start
+    while k < end {
+        out_name.push_byte(p[k])
+        k = k + 1usize
+    }
+    return LspDeclInfo {
+        name: out_name,
+        col: indent_offset + pub_offset + start,
+        kind: kind_num,
+        detail: String.from_str(detail_s),
+        valid: true,
+    }
+}
+
+fn lsp_extract_completion_mod_qual(text: String, target_line: i64, target_col: i64) -> String {
+    let lines = split_source_lines(text)
+    if target_line < 0i64 || (target_line as usize) >= lines.len {
+        return String.new()
+    }
+    let line_str = lines.ptr[target_line as usize].as_ptr() as str
+    let len = str_len(line_str)
+    let p: *raw u8 = line_str as *raw u8
+    var c = target_col as usize
+    if c > len {
+        c = len
+    }
+    while c > 0usize && is_alnum_or_underscore(p[c - 1usize]) {
+        c = c - 1usize
+    }
+    if c >= 3usize && p[c - 1usize] == 58u8 && p[c - 2usize] == 58u8 {
+        let mod_end = c - 2usize
+        var mod_start = mod_end
+        while mod_start > 0usize && is_alnum_or_underscore(p[mod_start - 1usize]) {
+            mod_start = mod_start - 1usize
+        }
+        if mod_start < mod_end {
+            var res = String.new()
+            var mi = mod_start
+            while mi < mod_end {
+                res.push_byte(p[mi])
+                mi = mi + 1usize
+            }
+            return res
+        }
+    }
+    return String.new()
+}
+
+fn lsp_append_completion_decls(lines: Vec<String>, var items: String, init_has_any: bool) -> bool {
+    var has_any = init_has_any
+    var li = 0usize
+    while li < lines.len {
+        let l = lines.ptr[li].as_ptr() as str
+        let d = lsp_parse_decl_line(l)
+        if d.valid {
+            var comp_kind = 3
+            if d.kind == 23 {
+                comp_kind = 22
+            } else if d.kind == 10 {
+                comp_kind = 13
+            } else if d.kind == 11 {
+                comp_kind = 8
+            } else if d.kind == 14 {
+                comp_kind = 21
+            } else if d.kind == 26 {
+                comp_kind = 7
+            }
+            if has_any {
+                items.push_str(",")
+            }
+            has_any = true
+            items.push_str("{\"label\":\"")
+            items.push_str(d.name.as_ptr() as str)
+            items.push_str("\",\"kind\":")
+            items.push_str(int_to_str(comp_kind).as_ptr() as str)
+            items.push_str(",\"detail\":\"")
+            items.push_str(d.detail.as_ptr() as str)
+            items.push_str("\"}")
+        }
+        li = li + 1usize
+    }
+    return has_any
+}
+
 // Autocomplete handler
-fn handle_completion(id: i64, doc_text: String) {
+fn handle_completion(id: i64, uri: str, doc_text: String, line: i64, col: i64) {
     var items = String.new()
     items.push_str("[")
+    let doc_dir = lsp_uri_to_dir(uri)
+    let mod_qual = lsp_extract_completion_mod_qual(doc_text, line, col)
+
+    if mod_qual.len() > 0usize {
+        let cand_file = lsp_find_module_file(doc_dir.as_ptr() as str, mod_qual.as_ptr() as str)
+        if cand_file.len() > 0usize {
+            let other_doc = read_file_str(cand_file.as_ptr() as str)
+            let other_lines = split_source_lines(other_doc)
+            let _any = lsp_append_completion_decls(other_lines, items, false)
+        }
+        items.push_str("]")
+        lsp_send_result(id, items.as_ptr() as str)
+        return
+    }
 
     // Keywords (kind = 14)
     items.push_str("{\"label\":\"fn\",\"kind\":14,\"detail\":\"function definition\"},")
@@ -1184,57 +1208,31 @@ fn handle_completion(id: i64, doc_text: String) {
     items.push_str("{\"label\":\"swap\",\"kind\":3,\"detail\":\"swap(&mut a, &mut b)\"},")
     items.push_str("{\"label\":\"input\",\"kind\":3,\"detail\":\"input([prompt]) -> String\"}")
 
-    // Extract user functions and structs defined in document
     let lines = split_source_lines(doc_text)
-    var li = 0usize
-    while li < lines.len {
-        let l = lines.ptr[li].as_ptr() as str
-        let t = trim_line_start(l)
-        let t_len = str_len(t)
-        if str_starts_with(t, "fn ") {
-            let p: *raw u8 = t as *raw u8
-            var start = 3usize
-            while start < t_len && is_whitespace_char(p[start]) {
-                start = start + 1usize
+    var has_any = lsp_append_completion_decls(lines, items, true)
+
+    // Include declarations from imported modules
+    var im_i = 0usize
+    while im_i < lines.len {
+        let iline = lines.ptr[im_i].as_ptr() as str
+        let itrim = trim_line_start(iline)
+        if str_starts_with(itrim, "import ") {
+            var mod_spec = String.new()
+            let ip: *raw u8 = itrim as *raw u8
+            let ilen = str_len(itrim)
+            var idx = 7usize
+            while idx < ilen && ip[idx] != 59u8 && ip[idx] != 32u8 {
+                mod_spec.push_byte(ip[idx])
+                idx = idx + 1usize
             }
-            var end = start
-            while end < t_len && is_alnum_or_underscore(p[end]) {
-                end = end + 1usize
-            }
-            if end > start {
-                var name = String.new()
-                var k = start
-                while k < end {
-                    name.push_byte(p[k])
-                    k = k + 1usize
-                }
-                items.push_str(",{\"label\":\"")
-                items.push_str(name.as_ptr() as str)
-                items.push_str("\",\"kind\":3,\"detail\":\"user function\"}")
-            }
-        } else if str_starts_with(t, "struct ") {
-            let p: *raw u8 = t as *raw u8
-            var start = 7usize
-            while start < t_len && is_whitespace_char(p[start]) {
-                start = start + 1usize
-            }
-            var end = start
-            while end < t_len && is_alnum_or_underscore(p[end]) {
-                end = end + 1usize
-            }
-            if end > start {
-                var name = String.new()
-                var k = start
-                while k < end {
-                    name.push_byte(p[k])
-                    k = k + 1usize
-                }
-                items.push_str(",{\"label\":\"")
-                items.push_str(name.as_ptr() as str)
-                items.push_str("\",\"kind\":22,\"detail\":\"user struct\"}")
+            let cand_file = lsp_find_module_file(doc_dir.as_ptr() as str, mod_spec.as_ptr() as str)
+            if cand_file.len() > 0usize {
+                let other_doc = read_file_str(cand_file.as_ptr() as str)
+                let other_lines = split_source_lines(other_doc)
+                has_any = lsp_append_completion_decls(other_lines, items, has_any)
             }
         }
-        li = li + 1usize
+        im_i = im_i + 1usize
     }
 
     items.push_str("]")
@@ -1265,36 +1263,11 @@ fn handle_definition(id: i64, uri: str, doc_text: String, line: i64, col: i64) {
         var li = 0usize
         while li < lines.len {
             let l = lines.ptr[li].as_ptr() as str
-            let t = trim_line_start(l)
-            if str_starts_with(t, "fn ") || str_starts_with(t, "pub fn ") || str_starts_with(t, "struct ") || str_starts_with(t, "pub struct ") || str_starts_with(t, "trait ") || str_starts_with(t, "pub trait ") || str_starts_with(t, "enum ") || str_starts_with(t, "pub enum ") || str_starts_with(t, "type ") || str_starts_with(t, "pub type ") || str_starts_with(t, "let ") || str_starts_with(t, "var ") || str_starts_with(t, "const ") {
-                let p: *raw u8 = l as *raw u8
-                let llen = str_len(l)
-                let slen = str_len(search_sym)
-                var match_idx = 0usize
-                while match_idx + slen <= llen {
-                    var is_matched = true
-                    var k = 0usize
-                    while k < slen {
-                        if p[match_idx + k] != (search_sym as *raw u8)[k] {
-                            is_matched = false
-                            break
-                        }
-                        k = k + 1usize
-                    }
-                    if is_matched {
-                        let left_ok = (match_idx == 0usize) || !is_alnum_or_underscore(p[match_idx - 1usize])
-                        let right_ok = (match_idx + slen == llen) || !is_alnum_or_underscore(p[match_idx + slen])
-                        if left_ok && right_ok {
-                            found_line = li as i64
-                            found_col = match_idx as i64
-                            break
-                        }
-                    }
-                    match_idx = match_idx + 1usize
-                }
-                if found_line >= 0i64 {
-                    break
-                }
+            let col_idx = lsp_line_matches_decl(l, search_sym)
+            if col_idx >= 0i64 {
+                found_line = li as i64
+                found_col = col_idx
+                break
             }
             li = li + 1usize
         }
@@ -1310,39 +1283,14 @@ fn handle_definition(id: i64, uri: str, doc_text: String, line: i64, col: i64) {
                 var oli = 0usize
                 while oli < other_lines.len {
                     let ol = other_lines.ptr[oli].as_ptr() as str
-                    let ot = trim_line_start(ol)
-                    if str_starts_with(ot, "fn ") || str_starts_with(ot, "pub fn ") || str_starts_with(ot, "struct ") || str_starts_with(ot, "pub struct ") || str_starts_with(ot, "trait ") || str_starts_with(ot, "pub trait ") || str_starts_with(ot, "enum ") || str_starts_with(ot, "pub enum ") || str_starts_with(ot, "type ") || str_starts_with(ot, "pub type ") || str_starts_with(ot, "let ") || str_starts_with(ot, "var ") || str_starts_with(ot, "const ") {
-                        let op: *raw u8 = ol as *raw u8
-                        let ollen = str_len(ol)
-                        let slen = str_len(search_sym)
-                        var omatch = 0usize
-                        while omatch + slen <= ollen {
-                            var o_ok = true
-                            var ok = 0usize
-                            while ok < slen {
-                                if op[omatch + ok] != (search_sym as *raw u8)[ok] {
-                                    o_ok = false
-                                    break
-                                }
-                                ok = ok + 1usize
-                            }
-                            if o_ok {
-                                let left_ok = (omatch == 0usize) || !is_alnum_or_underscore(op[omatch - 1usize])
-                                let right_ok = (omatch + slen == ollen) || !is_alnum_or_underscore(op[omatch + slen])
-                                if left_ok && right_ok {
-                                    found_line = oli as i64
-                                    found_col = omatch as i64
-                                    target_uri = String.new()
-                                    target_uri.push_str("file://")
-                                    target_uri.push_str(cand_chosen.as_ptr() as str)
-                                    break
-                                }
-                            }
-                            omatch = omatch + 1usize
-                        }
-                        if found_line >= 0i64 {
-                            break
-                        }
+                    let col_idx = lsp_line_matches_decl(ol, search_sym)
+                    if col_idx >= 0i64 {
+                        found_line = oli as i64
+                        found_col = col_idx
+                        target_uri = String.new()
+                        target_uri.push_str("file://")
+                        target_uri.push_str(cand_chosen.as_ptr() as str)
+                        break
                     }
                     oli = oli + 1usize
                 }
@@ -1369,39 +1317,14 @@ fn handle_definition(id: i64, uri: str, doc_text: String, line: i64, col: i64) {
                         var oli = 0usize
                         while oli < other_lines.len {
                             let ol = other_lines.ptr[oli].as_ptr() as str
-                            let ot = trim_line_start(ol)
-                            if str_starts_with(ot, "fn ") || str_starts_with(ot, "pub fn ") || str_starts_with(ot, "struct ") || str_starts_with(ot, "pub struct ") || str_starts_with(ot, "trait ") || str_starts_with(ot, "pub trait ") || str_starts_with(ot, "enum ") || str_starts_with(ot, "pub enum ") || str_starts_with(ot, "type ") || str_starts_with(ot, "pub type ") || str_starts_with(ot, "let ") || str_starts_with(ot, "var ") || str_starts_with(ot, "const ") {
-                                let op: *raw u8 = ol as *raw u8
-                                let ollen = str_len(ol)
-                                let slen = str_len(search_sym)
-                                var omatch = 0usize
-                                while omatch + slen <= ollen {
-                                    var o_ok = true
-                                    var ok = 0usize
-                                    while ok < slen {
-                                        if op[omatch + ok] != (search_sym as *raw u8)[ok] {
-                                            o_ok = false
-                                            break
-                                        }
-                                        ok = ok + 1usize
-                                    }
-                                    if o_ok {
-                                        let left_ok = (omatch == 0usize) || !is_alnum_or_underscore(op[omatch - 1usize])
-                                        let right_ok = (omatch + slen == ollen) || !is_alnum_or_underscore(op[omatch + slen])
-                                        if left_ok && right_ok {
-                                            found_line = oli as i64
-                                            found_col = omatch as i64
-                                            target_uri = String.new()
-                                            target_uri.push_str("file://")
-                                            target_uri.push_str(cand_chosen.as_ptr() as str)
-                                            break
-                                        }
-                                    }
-                                    omatch = omatch + 1usize
-                                }
-                                if found_line >= 0i64 {
-                                    break
-                                }
+                            let col_idx = lsp_line_matches_decl(ol, search_sym)
+                            if col_idx >= 0i64 {
+                                found_line = oli as i64
+                                found_col = col_idx
+                                target_uri = String.new()
+                                target_uri.push_str("file://")
+                                target_uri.push_str(cand_chosen.as_ptr() as str)
+                                break
                             }
                             oli = oli + 1usize
                         }
@@ -1432,70 +1355,58 @@ fn handle_definition(id: i64, uri: str, doc_text: String, line: i64, col: i64) {
     lsp_send_result(id, res.as_ptr() as str)
 }
 
-// Rename symbol handler (WorkspaceEdit)
-fn handle_rename(id: i64, uri: str, doc_text: String, line: i64, col: i64, new_name: str) {
-    let sym = get_symbol_at_position(doc_text, line, col)
-    let s = sym.as_ptr() as str
-    if str_len(s) == 0usize || str_len(new_name) == 0usize {
-        lsp_send_null(id)
-        return
+fn lsp_append_symbol_occurrences(target_uri: str, text: String, sym: str, is_edit: bool, new_name: str, var out_buf: String, init_count: usize) -> usize {
+    var count = init_count
+    let lines = split_source_lines(text)
+    let slen = str_len(sym)
+    if slen == 0usize {
+        return count
     }
-
-    let lines = split_source_lines(doc_text)
-    var edits = String.new()
-    edits.push_str("{\"changes\":{\"")
-    edits.push_str(uri)
-    edits.push_str("\":[")
-
-    var edit_count = 0usize
     var li = 0usize
     while li < lines.len {
         let l = lines.ptr[li].as_ptr() as str
         let llen = str_len(l)
-        let slen = str_len(s)
         let lp: *raw u8 = l as *raw u8
         var idx = 0usize
         while idx + slen <= llen {
             var matched = true
             var k = 0usize
             while k < slen {
-                if lp[idx + k] != (s as *raw u8)[k] {
+                if lp[idx + k] != (sym as *raw u8)[k] {
                     matched = false
                     break
                 }
                 k = k + 1usize
             }
             if matched {
-                var left_ok = true
-                if idx > 0usize {
-                    let prev_ch = lp[idx - 1usize]
-                    if (prev_ch >= 97u8 && prev_ch <= 122u8) || (prev_ch >= 65u8 && prev_ch <= 90u8) || (prev_ch >= 48u8 && prev_ch <= 57u8) || prev_ch == 95u8 {
-                        left_ok = false
-                    }
-                }
-                var right_ok = true
-                if idx + slen < llen {
-                    let next_ch = lp[idx + slen]
-                    if (next_ch >= 97u8 && next_ch <= 122u8) || (next_ch >= 65u8 && next_ch <= 90u8) || (next_ch >= 48u8 && next_ch <= 57u8) || next_ch == 95u8 {
-                        right_ok = false
-                    }
-                }
+                let left_ok = (idx == 0usize) || !is_alnum_or_underscore(lp[idx - 1usize])
+                let right_ok = (idx + slen == llen) || !is_alnum_or_underscore(lp[idx + slen])
                 if left_ok && right_ok {
-                    if edit_count > 0usize {
-                        edits.push_str(",")
+                    if count > 0usize {
+                        out_buf.push_str(",")
                     }
-                    edits.push_str("{\"range\":{\"start\":{\"line\":")
-                    edits.push_str(int_to_str(li as i32).as_ptr() as str)
-                    edits.push_str(",\"character\":")
-                    edits.push_str(int_to_str(idx as i32).as_ptr() as str)
-                    edits.push_str("},\"end\":{\"line\":")
-                    edits.push_str(int_to_str(li as i32).as_ptr() as str)
-                    edits.push_str(",\"character\":")
-                    edits.push_str(int_to_str((idx + slen) as i32).as_ptr() as str)
-                    edits.push_str("}},\"newText\":\"")
-                    edits.push_str(new_name)
-                    edits.push_str("\"}")
-                    edit_count = edit_count + 1usize
+                    if is_edit {
+                        out_buf.push_str("{\"range\":{\"start\":{\"line\":")
+                    } else {
+                        out_buf.push_str("{\"uri\":\"")
+                        out_buf.push_str(target_uri)
+                        out_buf.push_str("\",\"range\":{\"start\":{\"line\":")
+                    }
+                    out_buf.push_str(int_to_str(li as i32).as_ptr() as str)
+                    out_buf.push_str(",\"character\":")
+                    out_buf.push_str(int_to_str(idx as i32).as_ptr() as str)
+                    out_buf.push_str("},\"end\":{\"line\":")
+                    out_buf.push_str(int_to_str(li as i32).as_ptr() as str)
+                    out_buf.push_str(",\"character\":")
+                    out_buf.push_str(int_to_str((idx + slen) as i32).as_ptr() as str)
+                    if is_edit {
+                        out_buf.push_str("}},\"newText\":\"")
+                        out_buf.push_str(new_name)
+                        out_buf.push_str("\"}")
+                    } else {
+                        out_buf.push_str("}}}")
+                    }
+                    count = count + 1usize
                     idx = idx + slen
                 } else {
                     idx = idx + 1usize
@@ -1506,6 +1417,85 @@ fn handle_rename(id: i64, uri: str, doc_text: String, line: i64, col: i64, new_n
         }
         li = li + 1usize
     }
+    return count
+}
+
+// Find all references handler
+fn handle_references(id: i64, uri: str, doc_text: String, line: i64, col: i64) {
+    let sym = get_symbol_at_position(doc_text, line, col)
+    let s = sym.as_ptr() as str
+    if str_len(s) == 0usize {
+        lsp_send_result(id, "[]")
+        return
+    }
+
+    let mod_qual = lsp_extract_mod_qual(s)
+    let base_sym = lsp_extract_base_symbol(s)
+    let search_sym = base_sym.as_ptr() as str
+    let doc_dir = lsp_uri_to_dir(uri)
+
+    var refs = String.new()
+    refs.push_str("[")
+    var ref_count = lsp_append_symbol_occurrences(uri, doc_text, search_sym, false, "", refs, 0usize)
+
+    if mod_qual.len() > 0usize {
+        let cand_file = lsp_find_module_file(doc_dir.as_ptr() as str, mod_qual.as_ptr() as str)
+        if cand_file.len() > 0usize {
+            var ext_uri = String.from_str("file://")
+            ext_uri.push_str(cand_file.as_ptr() as str)
+            if !str_eq(ext_uri.as_ptr() as str, uri) {
+                let other_doc = read_file_str(cand_file.as_ptr() as str)
+                ref_count = lsp_append_symbol_occurrences(ext_uri.as_ptr() as str, other_doc, search_sym, false, "", refs, ref_count)
+            }
+        }
+    } else {
+        let lines = split_source_lines(doc_text)
+        var im_i = 0usize
+        while im_i < lines.len {
+            let iline = lines.ptr[im_i].as_ptr() as str
+            let itrim = trim_line_start(iline)
+            if str_starts_with(itrim, "import ") {
+                var mod_spec = String.new()
+                let ip: *raw u8 = itrim as *raw u8
+                let ilen = str_len(itrim)
+                var idx = 7usize
+                while idx < ilen && ip[idx] != 59u8 && ip[idx] != 32u8 {
+                    mod_spec.push_byte(ip[idx])
+                    idx = idx + 1usize
+                }
+                let cand_file = lsp_find_module_file(doc_dir.as_ptr() as str, mod_spec.as_ptr() as str)
+                if cand_file.len() > 0usize {
+                    var ext_uri = String.from_str("file://")
+                    ext_uri.push_str(cand_file.as_ptr() as str)
+                    if !str_eq(ext_uri.as_ptr() as str, uri) {
+                        let other_doc = read_file_str(cand_file.as_ptr() as str)
+                        ref_count = lsp_append_symbol_occurrences(ext_uri.as_ptr() as str, other_doc, search_sym, false, "", refs, ref_count)
+                    }
+                }
+            }
+            im_i = im_i + 1usize
+        }
+    }
+
+    refs.push_str("]")
+    lsp_send_result(id, refs.as_ptr() as str)
+}
+
+// Rename symbol handler (WorkspaceEdit)
+fn handle_rename(id: i64, uri: str, doc_text: String, line: i64, col: i64, new_name: str) {
+    let sym = get_symbol_at_position(doc_text, line, col)
+    let s = sym.as_ptr() as str
+    if str_len(s) == 0usize || str_len(new_name) == 0usize {
+        lsp_send_null(id)
+        return
+    }
+
+    var edits = String.new()
+    edits.push_str("{\"changes\":{\"")
+    edits.push_str(uri)
+    edits.push_str("\":[")
+
+    let _edit_count = lsp_append_symbol_occurrences(uri, doc_text, s, true, new_name, edits, 0usize)
 
     edits.push_str("]}}")
     lsp_send_result(id, edits.as_ptr() as str)
@@ -1521,67 +1511,34 @@ fn handle_document_symbol(id: i64, doc_text: String) {
     var li = 0usize
     while li < lines.len {
         let l = lines.ptr[li].as_ptr() as str
-        let t = trim_line_start(l)
+        let d = lsp_parse_decl_line(l)
 
-        let is_fn = str_starts_with(t, "fn ")
-        let is_st = str_starts_with(t, "struct ")
-        let is_co = str_starts_with(t, "const ")
-
-        if is_fn || is_st || is_co {
-            var prefix_len = 3usize // "fn "
-            var kind_num = 12 // Function
-            if is_st {
-                prefix_len = 7usize // "struct "
-                kind_num = 23 // Struct
-            } else if is_co {
-                prefix_len = 6usize // "const "
-                kind_num = 14 // Constant
+        if d.valid {
+            let end_col = d.col + d.name.len()
+            if !first {
+                syms.push_str(",")
             }
+            first = false
 
-            let p: *raw u8 = t as *raw u8
-            let t_len = str_len(t)
-            var start = prefix_len
-            while start < t_len && is_whitespace_char(p[start]) {
-                start = start + 1usize
-            }
-            var end = start
-            while end < t_len && is_alnum_or_underscore(p[end]) {
-                end = end + 1usize
-            }
-
-            if end > start {
-                var sym_name = String.new()
-                var k = start
-                while k < end {
-                    sym_name.push_byte(p[k])
-                    k = k + 1usize
-                }
-
-                if !first {
-                    syms.push_str(",")
-                }
-                first = false
-
-                syms.push_str("{\"name\":\"")
-                syms.push_str(sym_name.as_ptr() as str)
-                syms.push_str("\",\"kind\":")
-                syms.push_str(int_to_str(kind_num).as_ptr() as str)
-                syms.push_str(",\"range\":{\"start\":{\"line\":")
-                syms.push_str(int_to_str(li as i32).as_ptr() as str)
-                syms.push_str(",\"character\":0},\"end\":{\"line\":")
-                syms.push_str(int_to_str(li as i32).as_ptr() as str)
-                syms.push_str(",\"character\":")
-                syms.push_str(int_to_str(str_len(l) as i32).as_ptr() as str)
-                syms.push_str("}},\"selectionRange\":{\"start\":{\"line\":")
-                syms.push_str(int_to_str(li as i32).as_ptr() as str)
-                syms.push_str(",\"character\":")
-                syms.push_str(int_to_str(start as i32).as_ptr() as str)
-                syms.push_str("},\"end\":{\"line\":")
-                syms.push_str(int_to_str(li as i32).as_ptr() as str)
-                syms.push_str(",\"character\":")
-                syms.push_str(int_to_str(end as i32).as_ptr() as str)
-                syms.push_str("}}}")
-            }
+            syms.push_str("{\"name\":\"")
+            syms.push_str(d.name.as_ptr() as str)
+            syms.push_str("\",\"kind\":")
+            syms.push_str(int_to_str(d.kind).as_ptr() as str)
+            syms.push_str(",\"range\":{\"start\":{\"line\":")
+            syms.push_str(int_to_str(li as i32).as_ptr() as str)
+            syms.push_str(",\"character\":0},\"end\":{\"line\":")
+            syms.push_str(int_to_str(li as i32).as_ptr() as str)
+            syms.push_str(",\"character\":")
+            syms.push_str(int_to_str(str_len(l) as i32).as_ptr() as str)
+            syms.push_str("}},\"selectionRange\":{\"start\":{\"line\":")
+            syms.push_str(int_to_str(li as i32).as_ptr() as str)
+            syms.push_str(",\"character\":")
+            syms.push_str(int_to_str(d.col as i32).as_ptr() as str)
+            syms.push_str("},\"end\":{\"line\":")
+            syms.push_str(int_to_str(li as i32).as_ptr() as str)
+            syms.push_str(",\"character\":")
+            syms.push_str(int_to_str(end_col as i32).as_ptr() as str)
+            syms.push_str("}}}")
         }
         li = li + 1usize
     }
@@ -1751,8 +1708,11 @@ fn run_lsp_server(argv0: str) -> i32 {
             handle_hover(id, uri.as_ptr() as str, doc_text, line, col)
         } else if str_eq(m, "textDocument/completion") {
             let uri = json_get_string(json, "uri")
-            let doc_text = server.get_document(uri.as_ptr() as str)
-            handle_completion(id, doc_text)
+            let line = json_get_int_field(json, "line")
+            let col = json_get_int_field(json, "character")
+            let u = uri.as_ptr() as str
+            let doc_text = server.get_document(u)
+            handle_completion(id, u, doc_text, line, col)
         } else if str_eq(m, "textDocument/definition") {
             let uri = json_get_string(json, "uri")
             let line = json_get_int_field(json, "line")
@@ -1760,6 +1720,13 @@ fn run_lsp_server(argv0: str) -> i32 {
             let u = uri.as_ptr() as str
             let doc_text = server.get_document(u)
             handle_definition(id, u, doc_text, line, col)
+        } else if str_eq(m, "textDocument/references") {
+            let uri = json_get_string(json, "uri")
+            let line = json_get_int_field(json, "line")
+            let col = json_get_int_field(json, "character")
+            let u = uri.as_ptr() as str
+            let doc_text = server.get_document(u)
+            handle_references(id, u, doc_text, line, col)
         } else if str_eq(m, "textDocument/documentSymbol") {
             let uri = json_get_string(json, "uri")
             let doc_text = server.get_document(uri.as_ptr() as str)
