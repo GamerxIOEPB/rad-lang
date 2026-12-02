@@ -36,6 +36,8 @@ struct Parser {
     lambda_counter: i64,
     enum_variant_ctors: Vec<String>,
     enum_variant_arities: Vec<i64>,
+    labeled_loop_ids: Vec<usize>,
+    labeled_loop_names: Vec<String>,
 }
 
 fn json_escape_str(s: str) -> String {
@@ -752,6 +754,25 @@ impl Parser {
             return true
         }
         return false
+    }
+
+    fn record_loop_label(var self, stmt_id: usize, lbl_name: str) {
+        if stmt_id == 0usize || (lbl_name as usize) == 0usize || str_len(lbl_name) == 0usize {
+            return
+        }
+        self.labeled_loop_ids.push(stmt_id)
+        self.labeled_loop_names.push(String.from_str(lbl_name))
+    }
+
+    fn find_loop_label(self, stmt_id: usize) -> String {
+        var i = 0usize
+        while i < self.labeled_loop_ids.len {
+            if self.labeled_loop_ids.ptr[i] == stmt_id {
+                return String.from_str(self.labeled_loop_names.ptr[i].as_ptr() as str)
+            }
+            i = i + 1usize
+        }
+        return String.new()
     }
 
 }

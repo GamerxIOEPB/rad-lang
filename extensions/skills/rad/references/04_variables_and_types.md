@@ -257,3 +257,13 @@ fn filter_numbers(arr: *raw i64, len: usize, pred: Predicate) {
     }
 }
 ```
+
+---
+
+## 4.7 Constants, Array Repeat, Slices, Octal & Raw Strings (v0.2.6)
+
+- **Compile-Time Constants**: `const MAX_ITEMS: i64 = 128 * 2` folds integer arithmetic at compile time.
+- **Octal Literals & Raw Strings**: Octal integers use `0o755` / `0O644`; raw strings (`r"C:\path\n"`, `r#"quotes "inside""#`) disable escape processing.
+- **Array Repeat Initializers**: `[0i64; 8]` initializes fixed-size arrays with `N` copies of a constant value.
+- **Slice Range Expressions**: Extract sub-slices safely with `arr[1..4]`, `arr[..3]`, or `arr[2..]`.
+- **Lexical Variable Shadowing**: Inner blocks (`if`, `else`, `while`, `for`) may redeclare an identifier cleanly without mutating or leaking into the enclosing scope.

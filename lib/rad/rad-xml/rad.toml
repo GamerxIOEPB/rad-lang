@@ -1,0 +1,9 @@
+[package]
+name = "rad-xml"
+version = "0.2.6"
+description = "Pure-Rad XML & HTML5 parser, entity decoder, serializer, and CSS selector query engine"
+license = "MIT"
+authors = ["Rad Authors"]
+
+[lib]
+path = "src/lib.rad"

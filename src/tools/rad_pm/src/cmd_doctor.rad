@@ -316,7 +316,7 @@ fn cmd_toolchain(argc: i32, argv: *raw *raw u8, argv0: str) -> i32 {
         println("Rad Toolchain Information")
         println("=========================")
 
-        var t_version = "0.2.5"
+        var t_version = "0.2.6"
         var t_channel = "stable"
         var t_host = "x86_64-unknown-linux-musl (Static PIE)"
         var t_target = "x86_64-unknown-linux-musl"
@@ -421,7 +421,8 @@ fn cmd_toolchain(argc: i32, argv: *raw *raw u8, argv0: str) -> i32 {
 
     if str_eq(subcmd, "list") {
         println("Available Rad Toolchain Releases:")
-        println("  * 0.2.5 (installed / latest)")
+        println("  * 0.2.6 (installed / latest)")
+        println("  * 0.2.5")
         println("  * 0.2.4")
         println("  * 0.2.3")
         println("  * 0.2.2")
@@ -437,8 +438,8 @@ fn cmd_toolchain(argc: i32, argv: *raw *raw u8, argv0: str) -> i32 {
     if str_eq(subcmd, "update") {
         var is_check = false
         var explicit_version = false
-        var target_version = "0.2.5"
-        let current_version = "0.2.5"
+        var target_version = "0.2.6"
+        let current_version = "0.2.6"
         var i = 3
         while i < argc {
             let arg = argv[i] as str
@@ -452,7 +453,7 @@ fn cmd_toolchain(argc: i32, argv: *raw *raw u8, argv0: str) -> i32 {
             i = i + 1
         }
 
-        println("\x1b[1;36mRad Toolchain Manager\x1b[0m (active: v0.2.5)")
+        println("\x1b[1;36mRad Toolchain Manager\x1b[0m (active: v0.2.6)")
         render_tui_progress("Checking remote release metadata...", 20)
 
         // Compare target version against active installed version
@@ -461,7 +462,7 @@ fn cmd_toolchain(argc: i32, argv: *raw *raw u8, argv0: str) -> i32 {
             if cmp <= 0 {
                 render_tui_progress("Toolchain up to date", 100)
                 println("")
-                println("  \x1b[1;32m✓\x1b[0m Rad toolchain is already at the latest release (v0.2.5). No update needed.")
+                println("  \x1b[1;32m✓\x1b[0m Rad toolchain is already at the latest release (v0.2.6). No update needed.")
                 return 0
             }
         }
@@ -470,7 +471,7 @@ fn cmd_toolchain(argc: i32, argv: *raw *raw u8, argv0: str) -> i32 {
             render_tui_progress("Update available", 100)
             println("")
             var check_msg = String.new()
-            check_msg.push_str("  \x1b[1;33m➜\x1b[0m Update available: v0.2.5 -> v")
+            check_msg.push_str("  \x1b[1;33m➜\x1b[0m Update available: v0.2.6 -> v")
             check_msg.push_str(target_version)
             check_msg.push_str(". Run `rad toolchain update` to install.")
             println(check_msg.as_ptr() as str)

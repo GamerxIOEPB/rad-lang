@@ -1,0 +1,25 @@
+struct Point {
+    x: i64,
+    y: i64,
+}
+
+struct ServerCfg {
+    host: str,
+    port: i64,
+    workers: i64,
+}
+
+fn main() -> i32 {
+    let x: i64 = 12
+    let y: i64 = 34
+    let p = Point { x, y }
+    let p_rev = Point { y: 99, x: 11 }
+    let Point { x: px, y: py } = p
+    println(f"pt={px},{py} rev={p_rev.x},{p_rev.y}")
+
+    let defaults = ServerCfg { host: "127.0.0.1", port: 8080, workers: 4 }
+    let prod = ServerCfg { port: 443, ..defaults }
+    let ServerCfg { host, port, .. } = prod
+    println(f"cfg={host}:{port}:{prod.workers}")
+    return 0
+}

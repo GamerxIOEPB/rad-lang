@@ -1,0 +1,9 @@
+[package]
+name = "rad-wasm"
+version = "0.2.6"
+description = "Embeddable WebAssembly binary decoder and sandboxed stack-VM interpreter in pure Rad"
+license = "MIT"
+authors = ["Rad Authors"]
+
+[lib]
+path = "src/lib.rad"

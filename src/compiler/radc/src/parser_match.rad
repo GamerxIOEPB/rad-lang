@@ -63,7 +63,24 @@ impl Parser {
                 if seen_wildcard {
                     self.report_error_span("E0030", "wildcard '_' pattern must be the last arm in a match expression", arm_l, arm_c, 1i64)
                 }
-                pat_expr = self.parse_expr(0)
+                pat_expr = self.parse_single_match_pat()
+                while self.peek_kind() == TOK_PIPE {
+                    self.advance()
+                    let next_alt = self.parse_single_match_pat()
+                    pat_expr = self.add_expr(Expr {
+                        kind: EXPR_BINARY,
+                        op: TOK_PIPE,
+                        int_val: 0i64,
+                        str_val: String.new(),
+                        target_type: String.new(),
+                        left: pat_expr,
+                        right: next_alt,
+                        args: Vec.new(),
+                        field_name: String.new(),
+                        expr_line: arm_l,
+                        expr_col: arm_c,
+                    })
+                }
                 if self.exprs.ptr[pat_expr].kind == EXPR_TUPLE {
                     is_tuple_pat = true
                     var tuple_cond = 0usize
@@ -562,6 +579,31 @@ impl Parser {
         return res_id
     }
 
+    fn parse_single_match_pat(var self) -> usize {
+        let p_l = self.cur_tok_line()
+        let p_c = self.cur_tok_col()
+        let lo = self.parse_expr(6)
+        let nk = self.peek_kind()
+        if nk == TOK_DOTDOT || nk == TOK_DOTDOTEQ {
+            self.advance()
+            let hi = self.parse_expr(6)
+            return self.add_expr(Expr {
+                kind: EXPR_RANGE,
+                op: nk,
+                int_val: 0i64,
+                str_val: String.new(),
+                target_type: String.new(),
+                left: lo,
+                right: hi,
+                args: Vec.new(),
+                field_name: String.new(),
+                expr_line: p_l,
+                expr_col: p_c,
+            })
+        }
+        return lo
+    }
+
     fn infer_match_stmt_type(self, match_st: usize) -> String {
         if match_st == 0usize {
             return String.new()
@@ -889,6 +931,54 @@ impl Parser {
             })
         }
 
+        if pep[alt_expr].kind == EXPR_RANGE {
+            let lo_e = pep[alt_expr].left
+            let hi_e = pep[alt_expr].right
+            var hi_op = TOK_LT
+            if pep[alt_expr].op == TOK_DOTDOTEQ {
+                hi_op = TOK_LEQ
+            }
+            let lo_cmp = self.add_expr(Expr {
+                kind: EXPR_BINARY,
+                op: TOK_GEQ,
+                int_val: 0i64,
+                str_val: String.new(),
+                target_type: String.from_str("bool"),
+                left: target_expr,
+                right: lo_e,
+                args: Vec.new(),
+                field_name: String.new(),
+                expr_line: arm_l,
+                expr_col: arm_c,
+            })
+            let hi_cmp = self.add_expr(Expr {
+                kind: EXPR_BINARY,
+                op: hi_op,
+                int_val: 0i64,
+                str_val: String.new(),
+                target_type: String.from_str("bool"),
+                left: target_expr,
+                right: hi_e,
+                args: Vec.new(),
+                field_name: String.new(),
+                expr_line: arm_l,
+                expr_col: arm_c,
+            })
+            return self.add_expr(Expr {
+                kind: EXPR_BINARY,
+                op: TOK_ANDAND,
+                int_val: 0i64,
+                str_val: String.new(),
+                target_type: String.from_str("bool"),
+                left: lo_cmp,
+                right: hi_cmp,
+                args: Vec.new(),
+                field_name: String.new(),
+                expr_line: arm_l,
+                expr_col: arm_c,
+            })
+        }
+
         return self.add_expr(Expr {
             kind: EXPR_BINARY,
             op: TOK_EQEQ,
@@ -947,6 +1037,182 @@ impl Parser {
             expr_line: e.expr_line,
             expr_col: e.expr_col,
         })
+    }
+
+    fn parse_let_pattern_to_cond_and_binds(var self, pat_expr: usize, target_expr: usize, arm_l: i64, arm_c: i64, var bind_stmts: Vec<usize>) -> usize {
+        let ep = self.exprs.ptr
+        if ep[pat_expr].kind == EXPR_TUPLE {
+            var tup_cond = 0usize
+            var ti = 0usize
+            while ti < ep[pat_expr].args.len {
+                let targ = ep[pat_expr].args.ptr[ti]
+                var idx_str = String.new()
+                idx_str.push_str(int_to_str(ti as i32).as_ptr() as str)
+                let fld_e = self.add_expr(Expr {
+                    kind: EXPR_FIELD_ACCESS,
+                    op: 0,
+                    int_val: 0i64,
+                    str_val: String.new(),
+                    target_type: String.new(),
+                    left: target_expr,
+                    right: 0usize,
+                    args: Vec.new(),
+                    field_name: idx_str,
+                    expr_line: arm_l,
+                    expr_col: arm_c,
+                })
+                if ep[targ].kind == EXPR_IDENT {
+                    let tname = ep[targ].str_val.as_ptr() as str
+                    if !str_eq(tname, "_") {
+                        let b_stmt = self.add_stmt(Stmt {
+                            kind: STMT_LET,
+                            name: String.from_str(tname),
+                            type_name: String.new(),
+                            expr_id: fld_e,
+                            index_expr: 1usize,
+                            then_stmts: Vec.new(),
+                            else_stmts: Vec.new(),
+                            body_stmts: Vec.new(),
+                            stmt_line: arm_l,
+                            stmt_col: arm_c,
+                        })
+                        bind_stmts.push(b_stmt)
+                    }
+                } else {
+                    let cmp_e = self.build_match_alt_cond(targ, fld_e, arm_l, arm_c)
+                    if tup_cond == 0usize {
+                        tup_cond = cmp_e
+                    } else {
+                        tup_cond = self.add_expr(Expr {
+                            kind: EXPR_BINARY,
+                            op: TOK_ANDAND,
+                            int_val: 0i64,
+                            str_val: String.new(),
+                            target_type: String.from_str("bool"),
+                            left: tup_cond,
+                            right: cmp_e,
+                            args: Vec.new(),
+                            field_name: String.new(),
+                            expr_line: arm_l,
+                            expr_col: arm_c,
+                        })
+                    }
+                }
+                ti = ti + 1usize
+            }
+            if tup_cond == 0usize {
+                return self.add_expr(Expr {
+                    kind: EXPR_BOOL,
+                    op: 0,
+                    int_val: 1i64,
+                    str_val: String.new(),
+                    target_type: String.from_str("bool"),
+                    left: 0usize,
+                    right: 0usize,
+                    args: Vec.new(),
+                    field_name: String.new(),
+                    expr_line: arm_l,
+                    expr_col: arm_c,
+                })
+            }
+            return tup_cond
+        }
+
+        var is_some_ok = false
+        var is_err_pat = false
+        var is_user_enum = false
+        var call_arg_id = 0usize
+        if ep[pat_expr].kind == EXPR_METHOD_CALL && ep[pat_expr].args.len == 1usize {
+            let mname = ep[pat_expr].str_val.as_ptr() as str
+            call_arg_id = ep[pat_expr].args.ptr[0usize]
+            if str_eq(mname, "Some") || str_eq(mname, "Ok") {
+                is_some_ok = true
+            } else if str_eq(mname, "Err") {
+                is_err_pat = true
+            } else {
+                is_user_enum = true
+            }
+        } else if ep[pat_expr].kind == EXPR_CALL && ep[pat_expr].args.len == 1usize {
+            let callee = ep[pat_expr].left
+            var cname = ""
+            if ep[callee].kind == EXPR_IDENT {
+                cname = ep[callee].str_val.as_ptr() as str
+            } else if ep[callee].kind == EXPR_FIELD_ACCESS {
+                cname = ep[callee].field_name.as_ptr() as str
+            }
+            if str_len(cname) > 0usize {
+                call_arg_id = ep[pat_expr].args.ptr[0usize]
+                if str_eq(cname, "Some") || str_eq(cname, "Ok") {
+                    is_some_ok = true
+                } else if str_eq(cname, "Err") {
+                    is_err_pat = true
+                } else {
+                    is_user_enum = true
+                }
+            }
+        }
+
+        let cond_id = self.build_match_alt_cond(pat_expr, target_expr, arm_l, arm_c)
+        if (is_some_ok || is_err_pat || is_user_enum) && call_arg_id != 0usize {
+            if self.exprs.ptr[call_arg_id].kind == EXPR_IDENT {
+                let a_name = self.exprs.ptr[call_arg_id].str_val.as_ptr() as str
+                var is_const = false
+                var ci = 0usize
+                while ci < self.const_names.len {
+                    if str_eq(self.const_names.ptr[ci].as_ptr() as str, a_name) {
+                        is_const = true
+                        break
+                    }
+                    ci = ci + 1usize
+                }
+                if !is_const && !str_eq(a_name, "_") {
+                    var bound_val = target_expr
+                    if is_some_ok || is_err_pat {
+                        var args_g = Vec.new()
+                        args_g.push(target_expr)
+                        bound_val = self.add_expr(Expr {
+                            kind: EXPR_CALL,
+                            op: 0,
+                            int_val: 0i64,
+                            str_val: String.new(),
+                            target_type: String.from_str("i64"),
+                            left: self.add_expr(Expr {
+                                kind: EXPR_IDENT,
+                                op: 0,
+                                int_val: 0i64,
+                                str_val: String.from_str("__rad_get_val"),
+                                target_type: String.new(),
+                                left: 0usize,
+                                right: 0usize,
+                                args: Vec.new(),
+                                field_name: String.new(),
+                                expr_line: arm_l,
+                                expr_col: arm_c,
+                            }),
+                            right: 0usize,
+                            args: args_g,
+                            field_name: String.new(),
+                            expr_line: arm_l,
+                            expr_col: arm_c,
+                        })
+                    }
+                    let b_stmt = self.add_stmt(Stmt {
+                        kind: STMT_LET,
+                        name: String.from_str(a_name),
+                        type_name: String.new(),
+                        expr_id: bound_val,
+                        index_expr: 1usize,
+                        then_stmts: Vec.new(),
+                        else_stmts: Vec.new(),
+                        body_stmts: Vec.new(),
+                        stmt_line: arm_l,
+                        stmt_col: arm_c,
+                    })
+                    bind_stmts.push(b_stmt)
+                }
+            }
+        }
+        return cond_id
     }
 
 }

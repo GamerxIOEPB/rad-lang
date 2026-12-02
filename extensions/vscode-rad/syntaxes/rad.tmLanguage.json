@@ -103,7 +103,7 @@
         },
         {
           "name": "keyword.other.rad",
-          "match": "\\b(let|var|const|take|ref|mut|pub|unsafe|async|dyn|import|from|as)\\b"
+          "match": "\\b(let|var|const|take|ref|mut|pub|unsafe|async|dyn|import|from|as|requires|ensures)\\b"
         },
         {
           "name": "constant.language.boolean.rad",
@@ -171,12 +171,16 @@
       "patterns": [
         {
           "name": "keyword.operator.rad",
-          "match": "(\\+|-|\\*|/|%|=|\\+=|-=|\\*=|/=|%=|==|!=|<|<=|>|>=|&&|\\|\\||!|&|\\||\\^|<<|>>|->|=>)"
+          "match": "(\\|>|\\?\\?|\\.\\.=|\\.\\.|<<=|>>=|\\+=|-=|\\*=|/=|%=|&=|\\|=|\\^=|==|!=|<=|>=|&&|\\|\\||<<|>>|->|=>|\\+|-|\\*|/|%|=|<|>|!|&|\\||\\^)"
         }
       ]
     },
     "punctuation": {
       "patterns": [
+        {
+          "name": "entity.name.label.rad",
+          "match": "'[a-zA-Z_][a-zA-Z0-9_]*(?!')"
+        },
         {
           "name": "punctuation.delimiter.rad",
           "match": "(,|\\.|:|::|;)"

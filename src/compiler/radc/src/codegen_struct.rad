@@ -184,6 +184,17 @@ impl Codegen {
         }
         if k == EXPR_INDEX {
             let coll_id = ep[expr_id].left
+            let rng_id = ep[expr_id].right
+            if rng_id != 0usize && ep[rng_id].kind == EXPR_RANGE {
+                if self.is_expr_string_obj(coll_id) || self.is_expr_str_type(coll_id) {
+                    return "String"
+                }
+                let base_st = self.get_expr_struct_name(coll_id)
+                if str_len(base_st) > 0usize {
+                    return base_st
+                }
+                return ""
+            }
             var coll_ty = ""
             if ep[coll_id].kind == EXPR_FIELD_ACCESS && str_eq(ep[coll_id].field_name.as_ptr() as str, "ptr") {
                 coll_ty = self.get_expr_struct_name(ep[coll_id].left)
@@ -431,6 +442,9 @@ impl Codegen {
         if str_eq(field_name, "fn_defer_metas") { return 19i64 }
         if str_eq(field_name, "pending_defer_thunks") { return 20i64 }
         if str_eq(field_name, "closure_metas") { return 21i64 }
+        if str_eq(field_name, "loop_label_names") { return 22i64 }
+        if str_eq(field_name, "scope_var_names") { return 23i64 }
+        if str_eq(field_name, "scope_var_types") { return 24i64 }
 
         // CompilerOptions
         if str_eq(field_name, "input_paths") { return 0i64 }

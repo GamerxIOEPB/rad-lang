@@ -186,12 +186,17 @@ fn write_unit_runner(out_path: str, symbols: Vec<String>, displays: Vec<String>)
     s.push_str("    fn exit(code: i32);\n")
     s.push_str("    fn malloc(size: usize) -> *raw var i32;\n")
     s.push_str("    fn free(p: *raw var i32);\n")
+    s.push_str("    fn fopen(path: str, mode: str) -> usize;\n")
+    s.push_str("    fn fprintf(fp: usize, fmt: str, a: str, b: str, c: i64) -> i32;\n")
+    s.push_str("    fn fclose(fp: usize) -> i32;\n")
+    s.push_str("    fn clock() -> i64;\n")
     s.push_str("}\n\n")
 
-    s.push_str("fn rad_test_run_one(name: str, id: i32) -> bool {\n")
+    s.push_str("fn rad_test_run_one(name: str, id: i32, rep_fp: usize) -> bool {\n")
     s.push_str("    print(\"test \");\n")
     s.push_str("    print(name);\n")
     s.push_str("    print(\" ... \");\n\n")
+    s.push_str("    let t0 = clock();\n")
     s.push_str("    let pid = fork();\n")
     s.push_str("    if pid == 0 {\n")
 
@@ -211,18 +216,22 @@ fn write_unit_runner(out_path: str, symbols: Vec<String>, displays: Vec<String>)
     s.push_str("    p_status[0] = 0;\n")
     s.push_str("    waitpid(pid, p_status, 0);\n")
     s.push_str("    let status = p_status[0];\n")
-    s.push_str("    free(p_status);\n\n")
+    s.push_str("    free(p_status);\n")
+    s.push_str("    let dt_us = clock() - t0;\n\n")
     s.push_str("    let exit_code = (status >> 8) & 255;\n")
     s.push_str("    if exit_code == 0 && (status & 127) == 0 {\n")
     s.push_str("        println(\"\\x1b[32mok\\x1b[0m\");\n")
+    s.push_str("        if rep_fp != 0usize { let _w = fprintf(rep_fp, \"%s\\t%s\\t%lld\\n\", name, \"PASS\", dt_us); }\n")
     s.push_str("        return true;\n")
     s.push_str("    } else {\n")
     s.push_str("        println(\"\\x1b[31mFAILED\\x1b[0m\");\n")
+    s.push_str("        if rep_fp != 0usize { let _w = fprintf(rep_fp, \"%s\\t%s\\t%lld\\n\", name, \"FAIL\", dt_us); }\n")
     s.push_str("        return false;\n")
     s.push_str("    }\n")
     s.push_str("}\n\n")
 
     s.push_str("fn rad_test_main() -> i32 {\n")
+    s.push_str("    let rep_fp = fopen(\"target/.rad_unit_results.tsv\", \"w\");\n")
     s.push_str("    println(\"\");\n")
     s.push_str("    print(\"running \");\n")
     s.push_str("    rad_test_print_num(")
@@ -238,10 +247,11 @@ fn write_unit_runner(out_path: str, symbols: Vec<String>, displays: Vec<String>)
         s.push_str(displays.ptr[i].as_ptr() as str)
         s.push_str("\", ")
         s.push_str(test_int_to_str(i as i64).as_ptr() as str)
-        s.push_str(") { passed = passed + 1; } else { failed = failed + 1; }\n")
+        s.push_str(", rep_fp) { passed = passed + 1; } else { failed = failed + 1; }\n")
         i = i + 1usize
     }
 
+    s.push_str("    if rep_fp != 0usize { let _c = fclose(rep_fp); }\n")
     s.push_str("    println(\"\");\n")
     s.push_str("    if failed == 0 {\n")
     s.push_str("        print(\"test result: \\x1b[32mok\\x1b[0m. \");\n")
@@ -306,14 +316,28 @@ pub fn cmd_test(argc: i32, argv: *raw *raw u8, argv0: str) -> i32 {
     }
 
     var filter_str = ""
+    var junit_path = ""
+    var json_mode = false
     var i = 2
     while i < argc {
         let arg = argv[i] as str
+        if str_eq(arg, "--junit") && i + 1 < argc {
+            junit_path = argv[i + 1] as str
+            i = i + 2
+            continue
+        }
+        if str_eq(arg, "--json") {
+            json_mode = true
+            i = i + 1
+            continue
+        }
         if !str_starts_with(arg, "-") {
             filter_str = arg
         }
         i = i + 1
     }
+    var integ_names: Vec<String> = Vec.new()
+    var integ_statuses: Vec<String> = Vec.new()
 
     let _d = system("mkdir -p target target/doctests")
 
@@ -454,14 +478,19 @@ pub fn cmd_test(argc: i32, argv: *raw *raw u8, argv0: str) -> i32 {
                         print(tpath);
                         println(" ... \x1b[31m[COMPILE FAILED]\x1b[0m");
                         total_suites_failed = total_suites_failed + 1
+                        integ_names.push(String.from_str(tpath))
+                        integ_statuses.push(String.from_str("FAIL"))
                     } else {
                         print("Running ");
                         println(tpath);
                         let r_st = system(out_bin.as_ptr() as str)
+                        integ_names.push(String.from_str(tpath))
                         if r_st == 0 {
                             total_suites_passed = total_suites_passed + 1
+                            integ_statuses.push(String.from_str("PASS"))
                         } else {
                             total_suites_failed = total_suites_failed + 1
+                            integ_statuses.push(String.from_str("FAIL"))
                         }
                     }
                 }
@@ -596,6 +625,88 @@ pub fn cmd_test(argc: i32, argv: *raw *raw u8, argv0: str) -> i32 {
                 total_suites_passed = total_suites_passed + 1
             }
         }
+    }
+
+    if str_len(junit_path) > 0usize {
+        var unit_names: Vec<String> = Vec.new()
+        var unit_stats: Vec<String> = Vec.new()
+        if file_exists("target/.rad_unit_results.tsv") {
+            let uraw = read_file_str("target/.rad_unit_results.tsv")
+            let ulines = split_source_lines(uraw)
+            var ui: usize = 0usize
+            while ui < ulines.len {
+                let uline = ulines.ptr[ui].as_ptr() as str
+                if str_len(uline) > 0usize {
+                    var cname = String.new()
+                    var cstat = String.new()
+                    let up = uline as *raw u8
+                    let ulen = str_len(uline)
+                    var pos: usize = 0usize
+                    while pos < ulen && up[pos] != 9u8 { cname.push_byte(up[pos]); pos = pos + 1usize }
+                    if pos < ulen { pos = pos + 1usize }
+                    while pos < ulen && up[pos] != 9u8 { cstat.push_byte(up[pos]); pos = pos + 1usize }
+                    if cname.len() > 0usize {
+                        unit_names.push(cname)
+                        unit_stats.push(cstat)
+                    }
+                }
+                ui = ui + 1usize
+            }
+        }
+        let tot_cases = unit_names.len + integ_names.len
+        var tot_fail: usize = 0usize
+        var ci: usize = 0usize
+        while ci < unit_stats.len {
+            if !str_eq(unit_stats.ptr[ci].as_ptr() as str, "PASS") { tot_fail = tot_fail + 1usize }
+            ci = ci + 1usize
+        }
+        ci = 0usize
+        while ci < integ_statuses.len {
+            if !str_eq(integ_statuses.ptr[ci].as_ptr() as str, "PASS") { tot_fail = tot_fail + 1usize }
+            ci = ci + 1usize
+        }
+        var xml = String.new()
+        xml.push_str("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<testsuites tests=\"")
+        xml.push_str(test_int_to_str(tot_cases as i64).as_ptr() as str)
+        xml.push_str("\" failures=\"")
+        xml.push_str(test_int_to_str(tot_fail as i64).as_ptr() as str)
+        xml.push_str("\">\n  <testsuite name=\"rad\" tests=\"")
+        xml.push_str(test_int_to_str(tot_cases as i64).as_ptr() as str)
+        xml.push_str("\" failures=\"")
+        xml.push_str(test_int_to_str(tot_fail as i64).as_ptr() as str)
+        xml.push_str("\">\n")
+        ci = 0usize
+        while ci < unit_names.len {
+            xml.push_str("    <testcase classname=\"unit\" name=\"")
+            xml.push_str(unit_names.ptr[ci].as_ptr() as str)
+            xml.push_str("\"")
+            if str_eq(unit_stats.ptr[ci].as_ptr() as str, "PASS") {
+                xml.push_str("/>\n")
+            } else {
+                xml.push_str("><failure message=\"test failed\"/></testcase>\n")
+            }
+            ci = ci + 1usize
+        }
+        ci = 0usize
+        while ci < integ_names.len {
+            xml.push_str("    <testcase classname=\"integration\" name=\"")
+            xml.push_str(integ_names.ptr[ci].as_ptr() as str)
+            xml.push_str("\"")
+            if str_eq(integ_statuses.ptr[ci].as_ptr() as str, "PASS") {
+                xml.push_str("/>\n")
+            } else {
+                xml.push_str("><failure message=\"integration test failed\"/></testcase>\n")
+            }
+            ci = ci + 1usize
+        }
+        xml.push_str("  </testsuite>\n</testsuites>\n")
+        let _wj = write_file_str(junit_path, xml.as_ptr() as str)
+        print("  [✓] JUnit XML report written to ")
+        println(junit_path)
+    }
+
+    if json_mode {
+        println(f"{{\"suites_passed\": {total_suites_passed}, \"suites_failed\": {total_suites_failed}}}")
     }
 
     if total_suites_passed == 0 && total_suites_failed == 0 {

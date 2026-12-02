@@ -1,0 +1,542 @@
+// ==============================================================================
+// rad-regex — Pure-Rad Compiled Thompson-Style NFA Regular Expression Engine
+// Supports: literals, ., escapes (\d \D \w \W \s \S), classes [a-z][^0-9],
+// ^ / $ anchors, grouping + alternation (a|b)+, *, +, ?, {n}, {m,n}
+// ==============================================================================
+
+fn rx_str_len(s: str) -> usize {
+    let p = s as *raw u8
+    var n: usize = 0usize
+    while p[n] != 0u8 { n += 1usize }
+    return n
+}
+
+fn rx_is_digit(c: u8) -> bool { return c >= 48u8 && c <= 57u8 }
+fn rx_is_word(c: u8) -> bool {
+    return (c >= 48u8 && c <= 57u8) || (c >= 65u8 && c <= 90u8) || (c >= 97u8 && c <= 122u8) || c == 95u8
+}
+fn rx_is_space(c: u8) -> bool { return c == 32u8 || c == 9u8 || c == 10u8 || c == 13u8 }
+
+const NFA_MATCH: i32 = 0
+const NFA_SPLIT: i32 = 1
+const NFA_LIT: i32 = 2
+const NFA_ANY: i32 = 3
+const NFA_DIGIT: i32 = 4
+const NFA_WORD: i32 = 5
+const NFA_SPACE: i32 = 6
+const NFA_NDIGIT: i32 = 7
+const NFA_NWORD: i32 = 8
+const NFA_NSPACE: i32 = 9
+const NFA_CLASS: i32 = 10
+const NFA_ANCHOR_START: i32 = 11
+const NFA_ANCHOR_END: i32 = 12
+
+struct CharClass {
+    negated: bool,
+    lo: Vec<u8>,
+    hi: Vec<u8>,
+}
+
+struct NfaState {
+    kind: i32,
+    lit: u8,
+    class_idx: usize,
+    out1: i64,
+    out2: i64,
+}
+
+struct Frag {
+    start: usize,
+    out_states: Vec<usize>,
+    out_slots: Vec<i32>, // 1 or 2 (which out field of out_states[k] is dangling)
+}
+
+pub struct RegexMatch {
+    pub start: usize,
+    pub end: usize,
+}
+
+pub struct Regex {
+    states: Vec<NfaState>,
+    classes: Vec<CharClass>,
+    start_state: usize,
+}
+
+struct CompileCtx {
+    p: *raw u8,
+    len: usize,
+    pos: usize,
+    states: Vec<NfaState>,
+    classes: Vec<CharClass>,
+    err: String,
+}
+
+impl CompileCtx {
+    fn new_state(var self, kind: i32, lit: u8, class_idx: usize, out1: i64, out2: i64) -> usize {
+        let id = self.states.len
+        self.states.push(NfaState {
+            kind: kind,
+            lit: lit,
+            class_idx: class_idx,
+            out1: out1,
+            out2: out2,
+        })
+        return id
+    }
+
+    fn patch(var self, frag: Frag, target: usize) {
+        for i in 0usize..frag.out_states.len {
+            let sid = frag.out_states.ptr[i]
+            if frag.out_slots.ptr[i] == 1 {
+                self.states.ptr[sid].out1 = target as i64
+            } else {
+                self.states.ptr[sid].out2 = target as i64
+            }
+        }
+    }
+
+    fn concat_frags(var self, a: Frag, b: Frag) -> Frag {
+        self.patch(a, b.start)
+        return Frag { start: a.start, out_states: b.out_states, out_slots: b.out_slots }
+    }
+
+    fn alt_frags(var self, a: Frag, b: Frag) -> Frag {
+        let s = self.new_state(NFA_SPLIT, 0u8, 0usize, a.start as i64, b.start as i64)
+        var outs: Vec<usize> = Vec.new()
+        var slots: Vec<i32> = Vec.new()
+        for i in 0usize..a.out_states.len {
+            outs.push(a.out_states.ptr[i]); slots.push(a.out_slots.ptr[i])
+        }
+        for i in 0usize..b.out_states.len {
+            outs.push(b.out_states.ptr[i]); slots.push(b.out_slots.ptr[i])
+        }
+        return Frag { start: s, out_states: outs, out_slots: slots }
+    }
+
+    fn empty_frag(var self) -> Frag {
+        let s = self.new_state(NFA_SPLIT, 0u8, 0usize, -1i64, -1i64)
+        // Wait: single empty pass-through via out1 only! Avoid second branch
+        self.states.ptr[s].out2 = -1i64
+        var outs: Vec<usize> = Vec.new(); outs.push(s)
+        var slots: Vec<i32> = Vec.new(); slots.push(1)
+        return Frag { start: s, out_states: outs, out_slots: slots }
+    }
+
+    fn clone_range_subexpr(var self, sub_start_pos: usize, sub_end_pos: usize) -> Frag {
+        let saved_pos = self.pos
+        let saved_len = self.len
+        self.pos = sub_start_pos
+        self.len = sub_end_pos
+        let f = self.parse_alt()
+        self.pos = saved_pos
+        self.len = saved_len
+        return f
+    }
+
+    fn parse_char_class(var self) -> usize {
+        self.pos += 1usize // skip '['
+        var negated = false
+        if self.pos < self.len && self.p[self.pos] == 94u8 { // '^'
+            negated = true
+            self.pos += 1usize
+        }
+        var lo: Vec<u8> = Vec.new()
+        var hi: Vec<u8> = Vec.new()
+        var first = true
+        while self.pos < self.len {
+            let ch = self.p[self.pos]
+            if ch == 93u8 && !first { // ']'
+                self.pos += 1usize
+                break
+            }
+            first = false
+            var c1 = ch
+            self.pos += 1usize
+            if c1 == 92u8 && self.pos < self.len {
+                c1 = self.p[self.pos]
+                self.pos += 1usize
+            }
+            if self.pos + 1usize < self.len && self.p[self.pos] == 45u8 && self.p[self.pos + 1usize] != 93u8 {
+                self.pos += 1usize // skip '-'
+                var c2 = self.p[self.pos]
+                self.pos += 1usize
+                if c2 == 92u8 && self.pos < self.len {
+                    c2 = self.p[self.pos]
+                    self.pos += 1usize
+                }
+                lo.push(c1); hi.push(c2)
+            } else {
+                lo.push(c1); hi.push(c1)
+            }
+        }
+        let cid = self.classes.len
+        self.classes.push(CharClass { negated: negated, lo: lo, hi: hi })
+        return cid
+    }
+
+    fn parse_atom(var self) -> Frag {
+        if self.pos >= self.len { return self.empty_frag() }
+        let ch = self.p[self.pos]
+        if ch == 40u8 { // '('
+            self.pos += 1usize
+            let inner = self.parse_alt()
+            if self.pos < self.len && self.p[self.pos] == 41u8 {
+                self.pos += 1usize
+            } else {
+                self.err = String.from_str("unclosed '(' in regex")
+            }
+            return inner
+        }
+        if ch == 91u8 { // '['
+            let cid = self.parse_char_class()
+            let s = self.new_state(NFA_CLASS, 0u8, cid, -1i64, -1i64)
+            var outs: Vec<usize> = Vec.new(); outs.push(s)
+            var slots: Vec<i32> = Vec.new(); slots.push(1)
+            return Frag { start: s, out_states: outs, out_slots: slots }
+        }
+        if ch == 46u8 { // '.'
+            self.pos += 1usize
+            let s = self.new_state(NFA_ANY, 0u8, 0usize, -1i64, -1i64)
+            var outs: Vec<usize> = Vec.new(); outs.push(s)
+            var slots: Vec<i32> = Vec.new(); slots.push(1)
+            return Frag { start: s, out_states: outs, out_slots: slots }
+        }
+        if ch == 94u8 { // '^'
+            self.pos += 1usize
+            let s = self.new_state(NFA_ANCHOR_START, 0u8, 0usize, -1i64, -1i64)
+            var outs: Vec<usize> = Vec.new(); outs.push(s)
+            var slots: Vec<i32> = Vec.new(); slots.push(1)
+            return Frag { start: s, out_states: outs, out_slots: slots }
+        }
+        if ch == 36u8 { // '$'
+            self.pos += 1usize
+            let s = self.new_state(NFA_ANCHOR_END, 0u8, 0usize, -1i64, -1i64)
+            var outs: Vec<usize> = Vec.new(); outs.push(s)
+            var slots: Vec<i32> = Vec.new(); slots.push(1)
+            return Frag { start: s, out_states: outs, out_slots: slots }
+        }
+        if ch == 92u8 { // '\'
+            self.pos += 1usize
+            if self.pos >= self.len {
+                self.err = String.from_str("trailing backslash in regex")
+                return self.empty_frag()
+            }
+            let esc = self.p[self.pos]
+            self.pos += 1usize
+            var kind = NFA_LIT
+            if esc == 100u8 { kind = NFA_DIGIT }
+            else if esc == 68u8 { kind = NFA_NDIGIT }
+            else if esc == 119u8 { kind = NFA_WORD }
+            else if esc == 87u8 { kind = NFA_NWORD }
+            else if esc == 115u8 { kind = NFA_SPACE }
+            else if esc == 83u8 { kind = NFA_NSPACE }
+            let s = self.new_state(kind, esc, 0usize, -1i64, -1i64)
+            var outs: Vec<usize> = Vec.new(); outs.push(s)
+            var slots: Vec<i32> = Vec.new(); slots.push(1)
+            return Frag { start: s, out_states: outs, out_slots: slots }
+        }
+        self.pos += 1usize
+        let s = self.new_state(NFA_LIT, ch, 0usize, -1i64, -1i64)
+        var outs: Vec<usize> = Vec.new(); outs.push(s)
+        var slots: Vec<i32> = Vec.new(); slots.push(1)
+        return Frag { start: s, out_states: outs, out_slots: slots }
+    }
+
+    fn parse_quant(var self) -> Frag {
+        let sub_start = self.pos
+        var f = self.parse_atom()
+        let sub_end = self.pos
+        if self.pos >= self.len { return f }
+        let q = self.p[self.pos]
+        if q == 42u8 { // '*'
+            self.pos += 1usize
+            let s = self.new_state(NFA_SPLIT, 0u8, 0usize, f.start as i64, -1i64)
+            self.patch(f, s)
+            var outs: Vec<usize> = Vec.new(); outs.push(s)
+            var slots: Vec<i32> = Vec.new(); slots.push(2)
+            return Frag { start: s, out_states: outs, out_slots: slots }
+        } else if q == 43u8 { // '+'
+            self.pos += 1usize
+            let s = self.new_state(NFA_SPLIT, 0u8, 0usize, f.start as i64, -1i64)
+            self.patch(f, s)
+            var outs: Vec<usize> = Vec.new(); outs.push(s)
+            var slots: Vec<i32> = Vec.new(); slots.push(2)
+            return Frag { start: f.start, out_states: outs, out_slots: slots }
+        } else if q == 63u8 { // '?'
+            self.pos += 1usize
+            let s = self.new_state(NFA_SPLIT, 0u8, 0usize, f.start as i64, -1i64)
+            var outs: Vec<usize> = Vec.new()
+            var slots: Vec<i32> = Vec.new()
+            for i in 0usize..f.out_states.len { outs.push(f.out_states.ptr[i]); slots.push(f.out_slots.ptr[i]) }
+            outs.push(s); slots.push(2)
+            return Frag { start: s, out_states: outs, out_slots: slots }
+        } else if q == 123u8 { // '{m}' or '{m,n}'
+            var scan = self.pos + 1usize
+            var min_c: usize = 0usize
+            var has_d = false
+            while scan < self.len && rx_is_digit(self.p[scan]) {
+                min_c = min_c * 10usize + ((self.p[scan] - 48u8) as usize)
+                scan += 1usize
+                has_d = true
+            }
+            var has_comma = false
+            var max_c: usize = min_c
+            var unbounded = false
+            if scan < self.len && self.p[scan] == 44u8 {
+                has_comma = true
+                scan += 1usize
+                if scan < self.len && self.p[scan] == 125u8 {
+                    unbounded = true
+                } else {
+                    max_c = 0usize
+                    while scan < self.len && rx_is_digit(self.p[scan]) {
+                        max_c = max_c * 10usize + ((self.p[scan] - 48u8) as usize)
+                        scan += 1usize
+                    }
+                }
+            }
+            if has_d && scan < self.len && self.p[scan] == 125u8 {
+                self.pos = scan + 1usize
+                var res = f
+                if min_c == 0usize {
+                    let opt = self.new_state(NFA_SPLIT, 0u8, 0usize, f.start as i64, -1i64)
+                    var outs: Vec<usize> = Vec.new(); var slots: Vec<i32> = Vec.new()
+                    for i in 0usize..f.out_states.len { outs.push(f.out_states.ptr[i]); slots.push(f.out_slots.ptr[i]) }
+                    outs.push(opt); slots.push(2)
+                    res = Frag { start: opt, out_states: outs, out_slots: slots }
+                } else {
+                    for _k in 1usize..min_c {
+                        let cpy = self.clone_range_subexpr(sub_start, sub_end)
+                        res = self.concat_frags(res, cpy)
+                    }
+                }
+                if unbounded {
+                    let rep = self.clone_range_subexpr(sub_start, sub_end)
+                    let sp = self.new_state(NFA_SPLIT, 0u8, 0usize, rep.start as i64, -1i64)
+                    self.patch(rep, sp)
+                    var outs: Vec<usize> = Vec.new(); outs.push(sp)
+                    var slots: Vec<i32> = Vec.new(); slots.push(2)
+                    let star_f = Frag { start: sp, out_states: outs, out_slots: slots }
+                    return self.concat_frags(res, star_f)
+                } else if has_comma && max_c > min_c {
+                    var start_opt = min_c
+                    if min_c == 0usize { start_opt = 1usize }
+                    for _k in start_opt..max_c {
+                        let cpy = self.clone_range_subexpr(sub_start, sub_end)
+                        let sp = self.new_state(NFA_SPLIT, 0u8, 0usize, cpy.start as i64, -1i64)
+                        var outs: Vec<usize> = Vec.new(); var slots: Vec<i32> = Vec.new()
+                        for i in 0usize..cpy.out_states.len { outs.push(cpy.out_states.ptr[i]); slots.push(cpy.out_slots.ptr[i]) }
+                        outs.push(sp); slots.push(2)
+                        res = self.concat_frags(res, Frag { start: sp, out_states: outs, out_slots: slots })
+                    }
+                }
+                return res
+            }
+        }
+        return f
+    }
+
+    fn parse_concat(var self) -> Frag {
+        var has_any = false
+        var acc = Frag { start: 0usize, out_states: Vec.new(), out_slots: Vec.new() }
+        while self.pos < self.len {
+            let ch = self.p[self.pos]
+            if ch == 124u8 || ch == 41u8 { break } // '|' or ')'
+            let q = self.parse_quant()
+            if !has_any {
+                acc = q
+                has_any = true
+            } else {
+                acc = self.concat_frags(acc, q)
+            }
+        }
+        if !has_any {
+            return self.empty_frag()
+        }
+        return acc
+    }
+
+    fn parse_alt(var self) -> Frag {
+        var acc = self.parse_concat()
+        while self.pos < self.len && self.p[self.pos] == 124u8 { // '|'
+            self.pos += 1usize
+            let rhs = self.parse_concat()
+            acc = self.alt_frags(acc, rhs)
+        }
+        return acc
+    }
+}
+
+impl Regex {
+    pub fn compile(pattern: str) -> Result<Regex, String> {
+        var ctx = CompileCtx {
+            p: pattern as *raw u8,
+            len: rx_str_len(pattern),
+            pos: 0usize,
+            states: Vec.new(),
+            classes: Vec.new(),
+            err: String.new(),
+        }
+        let body = ctx.parse_alt()
+        if ctx.err.len() > 0usize {
+            return Result::Err(ctx.err)
+        }
+        let match_st = ctx.new_state(NFA_MATCH, 0u8, 0usize, -1i64, -1i64)
+        ctx.patch(body, match_st)
+        return Result::Ok(Regex {
+            states: ctx.states,
+            classes: ctx.classes,
+            start_state: body.start,
+        })
+    }
+
+    fn class_matches(self, cid: usize, ch: u8) -> bool {
+        let cls = self.classes.ptr[cid]
+        var hit = false
+        for i in 0usize..cls.lo.len {
+            if ch >= cls.lo.ptr[i] && ch <= cls.hi.ptr[i] {
+                hit = true
+                break
+            }
+        }
+        if cls.negated { return !hit }
+        return hit
+    }
+
+    fn state_matches_char(self, st: NfaState, ch: u8) -> bool {
+        if st.kind == NFA_LIT { return ch == st.lit }
+        if st.kind == NFA_ANY { return ch != 10u8 }
+        if st.kind == NFA_DIGIT { return rx_is_digit(ch) }
+        if st.kind == NFA_NDIGIT { return !rx_is_digit(ch) }
+        if st.kind == NFA_WORD { return rx_is_word(ch) }
+        if st.kind == NFA_NWORD { return !rx_is_word(ch) }
+        if st.kind == NFA_SPACE { return rx_is_space(ch) }
+        if st.kind == NFA_NSPACE { return !rx_is_space(ch) }
+        if st.kind == NFA_CLASS { return self.class_matches(st.class_idx, ch) }
+        return false
+    }
+
+    fn add_epsilon_state(self, sid: usize, pos: usize, text_len: usize, var list: Vec<usize>, var vis: Vec<usize>, gen: usize) {
+        if sid >= self.states.len { return }
+        if vis.ptr[sid] == gen { return }
+        vis.ptr[sid] = gen
+        let st = self.states.ptr[sid]
+        if st.kind == NFA_SPLIT {
+            if st.out1 >= 0i64 { self.add_epsilon_state(st.out1 as usize, pos, text_len, list, vis, gen) }
+            if st.out2 >= 0i64 { self.add_epsilon_state(st.out2 as usize, pos, text_len, list, vis, gen) }
+            return
+        }
+        if st.kind == NFA_ANCHOR_START {
+            if pos == 0usize && st.out1 >= 0i64 {
+                self.add_epsilon_state(st.out1 as usize, pos, text_len, list, vis, gen)
+            }
+            return
+        }
+        if st.kind == NFA_ANCHOR_END {
+            if pos == text_len && st.out1 >= 0i64 {
+                self.add_epsilon_state(st.out1 as usize, pos, text_len, list, vis, gen)
+            }
+            return
+        }
+        list.push(sid)
+    }
+
+    fn list_has_match(self, list: Vec<usize>) -> bool {
+        for i in 0usize..list.len {
+            if self.states.ptr[list.ptr[i]].kind == NFA_MATCH { return true }
+        }
+        return false
+    }
+
+    fn match_at(self, tp: *raw u8, text_len: usize, start_pos: usize) -> i64 {
+        var vis: Vec<usize> = Vec.new()
+        for _i in 0usize..self.states.len { vis.push(0usize) }
+        var gen: usize = 1usize
+        var cur: Vec<usize> = Vec.new()
+        self.add_epsilon_state(self.start_state, start_pos, text_len, cur, vis, gen)
+
+        var last_match: i64 = -1i64
+        if self.list_has_match(cur) { last_match = start_pos as i64 }
+
+        var p = start_pos
+        while p < text_len && cur.len > 0usize {
+            let ch = tp[p]
+            p += 1usize
+            gen += 1usize
+            let nxt: Vec<usize> = Vec.new()
+            for ci in 0usize..cur.len {
+                let sid = cur.ptr[ci]
+                let st = self.states.ptr[sid]
+                if self.state_matches_char(st, ch) && st.out1 >= 0i64 {
+                    self.add_epsilon_state(st.out1 as usize, p, text_len, nxt, vis, gen)
+                }
+            }
+            cur = nxt
+            if self.list_has_match(cur) {
+                last_match = p as i64
+            }
+        }
+        return last_match
+    }
+
+    pub fn is_match(self, text: str) -> bool {
+        if let Option::Some(_) = self.find(text) { return true }
+        return false
+    }
+
+    pub fn find(self, text: str) -> Option<RegexMatch> {
+        let tp = text as *raw u8
+        let n = rx_str_len(text)
+        for s in 0usize..=n {
+            let end_i = self.match_at(tp, n, s)
+            if end_i >= 0i64 {
+                return Option::Some(RegexMatch { start: s, end: end_i as usize })
+            }
+        }
+        return Option::None
+    }
+
+    pub fn find_all(self, text: str) -> Vec<RegexMatch> {
+        var out: Vec<RegexMatch> = Vec.new()
+        let tp = text as *raw u8
+        let n = rx_str_len(text)
+        var pos: usize = 0usize
+        while pos <= n {
+            let end_i = self.match_at(tp, n, pos)
+            if end_i >= 0i64 {
+                let end_u = end_i as usize
+                out.push(RegexMatch { start: pos, end: end_u })
+                if end_u > pos {
+                    pos = end_u
+                } else {
+                    pos += 1usize
+                }
+            } else {
+                pos += 1usize
+            }
+        }
+        return out
+    }
+
+    pub fn replace_all(self, text: str, replacement: str) -> String {
+        let tp = text as *raw u8
+        let n = rx_str_len(text)
+        let matches = self.find_all(text)
+        var out = String.new()
+        var cursor: usize = 0usize
+        for mi in 0usize..matches.len {
+            let m = matches.ptr[mi]
+            while cursor < m.start {
+                out.push_byte(tp[cursor])
+                cursor += 1usize
+            }
+            out.push_str(replacement)
+            cursor = m.end
+        }
+        while cursor < n {
+            out.push_byte(tp[cursor])
+            cursor += 1usize
+        }
+        return out
+    }
+}

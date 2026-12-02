@@ -191,6 +191,176 @@ impl Codegen {
                 s_def_idx = s_def_idx + 1usize
             }
 
+            let raw_f_enc = ep_sub[expr_id].field_name.as_ptr() as str
+            let has_named_enc = found_sdef && (raw_f_enc as usize) != 0usize && str_starts_with(raw_f_enc, "@")
+            let spread_id = ep_sub[expr_id].right
+
+            if has_named_enc {
+                let sdef = self.parser.structs.ptr[s_def_idx]
+                var sup_names = Vec.new()
+                let enc_len = str_len(raw_f_enc)
+                if enc_len > 1usize {
+                    let ep_ch = raw_f_enc as *raw u8
+                    var cur_n = String.new()
+                    var ci = 1usize
+                    while ci < enc_len {
+                        if ep_ch[ci] == 124u8 {
+                            cur_n.push_byte(0u8)
+                            sup_names.push(cur_n)
+                            cur_n = String.new()
+                        } else {
+                            cur_n.push_byte(ep_ch[ci])
+                        }
+                        ci = ci + 1usize
+                    }
+                    cur_n.push_byte(0u8)
+                    sup_names.push(cur_n)
+                }
+
+                // Validate unknown fields in literal
+                var ui = 0usize
+                while ui < sup_names.len {
+                    let sn = sup_names.ptr[ui].as_ptr() as str
+                    var match_declared = false
+                    var di = 0usize
+                    while di < sdef.field_names.len {
+                        if str_eq(sdef.field_names.ptr[di].as_ptr() as str, sn) {
+                            match_declared = true
+                            break
+                        }
+                        di = di + 1usize
+                    }
+                    if !match_declared {
+                        var err = String.new()
+                        err.push_str("struct '")
+                        err.push_str(callee_name)
+                        err.push_str("' has no field '")
+                        err.push_str(sn)
+                        err.push_str("'")
+                        self.parser.report_error("E0023", err.as_ptr() as str, ep_sub[expr_id].expr_line, ep_sub[expr_id].expr_col)
+                    }
+                    ui = ui + 1usize
+                }
+
+                // Evaluate explicitly provided expressions
+                var sup_regs = Vec.new()
+                var ai = 0usize
+                while ai < ep_sub[expr_id].args.len {
+                    sup_regs.push(self.emit_expr(ep_sub[expr_id].args.ptr[ai]))
+                    ai = ai + 1usize
+                }
+                var spread_reg = 0
+                if spread_id != 0usize {
+                    spread_reg = self.emit_expr(spread_id)
+                }
+
+                let num_fields = sdef.field_names.len
+                var size_bytes = num_fields * 8usize
+                if size_bytes == 0usize { size_bytes = 8usize }
+                let obj_reg = self.alloc_ssa()
+                self.emit_str("  %")
+                self.emit_str(int_to_str(obj_reg).as_ptr() as str)
+                self.emit_str(" = call ptr @malloc(i64 ")
+                self.emit_str(int_to_str(size_bytes as i32).as_ptr() as str)
+                self.emit_str(")\n")
+
+                var fi = 0usize
+                while fi < num_fields {
+                    let decl_fname = sdef.field_names.ptr[fi].as_ptr() as str
+                    let decl_fty = sdef.field_types.ptr[fi].as_ptr() as str
+                    var field_is_flt = str_eq(decl_fty, "f64") || str_eq(decl_fty, "f32")
+
+                    var matched_sup_idx: i64 = -1i64
+                    var si = 0usize
+                    while si < sup_names.len && si < sup_regs.len {
+                        if str_eq(sup_names.ptr[si].as_ptr() as str, decl_fname) {
+                            matched_sup_idx = si as i64
+                            break
+                        }
+                        si = si + 1usize
+                    }
+
+                    let gep = self.alloc_ssa()
+                    self.emit_str("  %")
+                    self.emit_str(int_to_str(gep).as_ptr() as str)
+                    self.emit_str(" = getelementptr inbounds i64, ptr %")
+                    self.emit_str(int_to_str(obj_reg).as_ptr() as str)
+                    self.emit_str(", i64 ")
+                    self.emit_str(int_to_str(fi as i32).as_ptr() as str)
+                    self.emit_str("\n")
+
+                    if matched_sup_idx >= 0i64 {
+                        let sup_i = matched_sup_idx as usize
+                        let val_e = ep_sub[expr_id].args.ptr[sup_i]
+                        var val_reg = sup_regs.ptr[sup_i]
+                        if field_is_flt {
+                            if !self.is_expr_float(val_e) {
+                                let cvt = self.alloc_ssa()
+                                self.emit_str("  %")
+                                self.emit_str(int_to_str(cvt).as_ptr() as str)
+                                self.emit_str(" = sitofp i64 %")
+                                self.emit_str(int_to_str(val_reg).as_ptr() as str)
+                                self.emit_str(" to double\n")
+                                val_reg = cvt
+                            } else if self.is_expr_f32(val_e) {
+                                let cvt = self.alloc_ssa()
+                                self.emit_str("  %")
+                                self.emit_str(int_to_str(cvt).as_ptr() as str)
+                                self.emit_str(" = fpext float %")
+                                self.emit_str(int_to_str(val_reg).as_ptr() as str)
+                                self.emit_str(" to double\n")
+                                val_reg = cvt
+                            }
+                            self.emit_str("  store double %")
+                        } else {
+                            if self.is_expr_ptr(val_e) {
+                                let cvt = self.alloc_ssa()
+                                self.emit_str("  %")
+                                self.emit_str(int_to_str(cvt).as_ptr() as str)
+                                self.emit_str(" = ptrtoint ptr %")
+                                self.emit_str(int_to_str(val_reg).as_ptr() as str)
+                                self.emit_str(" to i64\n")
+                                val_reg = cvt
+                            }
+                            self.emit_str("  store i64 %")
+                        }
+                        self.emit_str(int_to_str(val_reg).as_ptr() as str)
+                        self.emit_str(", ptr %")
+                        self.emit_str(int_to_str(gep).as_ptr() as str)
+                        self.emit_str(", align 8\n")
+                    } else if spread_id != 0usize {
+                        let s_gep = self.alloc_ssa()
+                        self.emit_str("  %")
+                        self.emit_str(int_to_str(s_gep).as_ptr() as str)
+                        self.emit_str(" = getelementptr inbounds i64, ptr %")
+                        self.emit_str(int_to_str(spread_reg).as_ptr() as str)
+                        self.emit_str(", i64 ")
+                        self.emit_str(int_to_str(fi as i32).as_ptr() as str)
+                        self.emit_str("\n")
+                        let s_val = self.alloc_ssa()
+                        self.emit_str("  %")
+                        self.emit_str(int_to_str(s_val).as_ptr() as str)
+                        self.emit_str(" = load i64, ptr %")
+                        self.emit_str(int_to_str(s_gep).as_ptr() as str)
+                        self.emit_str(", align 8\n  store i64 %")
+                        self.emit_str(int_to_str(s_val).as_ptr() as str)
+                        self.emit_str(", ptr %")
+                        self.emit_str(int_to_str(gep).as_ptr() as str)
+                        self.emit_str(", align 8\n")
+                    } else {
+                        var err = String.new()
+                        err.push_str("missing field '")
+                        err.push_str(decl_fname)
+                        err.push_str("' in initializer of '")
+                        err.push_str(callee_name)
+                        err.push_str("'")
+                        self.parser.report_error("E0022", err.as_ptr() as str, ep_sub[expr_id].expr_line, ep_sub[expr_id].expr_col)
+                    }
+                    fi = fi + 1usize
+                }
+                return obj_reg
+            }
+
             var arg_regs = Vec.new()
             let args_len = ep_sub[expr_id].args.len
             var i = 0usize
@@ -202,7 +372,8 @@ impl Codegen {
             }
 
             let num_fields = arg_regs.len
-            let size_bytes = num_fields * 8usize
+            var size_bytes = num_fields * 8usize
+            if size_bytes == 0usize { size_bytes = 8usize }
             let obj_reg = self.alloc_ssa()
             self.emit_str("  %")
             self.emit_str(int_to_str(obj_reg).as_ptr() as str)
@@ -364,10 +535,34 @@ impl Codegen {
 
         var arg_regs = Vec.new()
         var indirect_arg_types = Vec.new()
-        let args_len = ep_sub[expr_id].args.len
+        var call_args = Vec.new()
+        var orig_ai = 0usize
+        while orig_ai < ep_sub[expr_id].args.len {
+            call_args.push(ep_sub[expr_id].args.ptr[orig_ai])
+            orig_ai = orig_ai + 1usize
+        }
+        if !is_indirect && is_known {
+            var df_i = 0usize
+            while df_i < self.parser.functions.len {
+                if str_eq(self.parser.functions.ptr[df_i].fn_name.as_ptr() as str, callee_name) {
+                    let fdef = self.parser.functions.ptr[df_i]
+                    while call_args.len < fdef.default_exprs.len {
+                        let def_e = fdef.default_exprs.ptr[call_args.len]
+                        if def_e != 0usize {
+                            call_args.push(def_e)
+                        } else {
+                            break
+                        }
+                    }
+                    break
+                }
+                df_i = df_i + 1usize
+            }
+        }
+        let args_len = call_args.len
         var i = 0usize
         while i < args_len {
-            let a_expr = ep_sub[expr_id].args.ptr[i]
+            let a_expr = call_args.ptr[i]
             var r = self.emit_expr(a_expr)
             let raw_pty = self.get_raw_func_param_type(callee_name, i)
             if str_starts_with(raw_pty, "dyn ") {
@@ -524,6 +719,23 @@ impl Codegen {
                     self.emit_str(" to double\n")
                     r = cvt
                 }
+            } else if (str_eq(callee_name, "Some") || str_eq(callee_name, "Ok") || str_eq(callee_name, "Err") || str_eq(callee_name, "push")) && !a_is_ptr && self.is_expr_float(a_expr) {
+                if self.is_expr_f32(a_expr) {
+                    let ext_r = self.alloc_ssa()
+                    self.emit_str("  %")
+                    self.emit_str(int_to_str(ext_r).as_ptr() as str)
+                    self.emit_str(" = fpext float %")
+                    self.emit_str(int_to_str(r).as_ptr() as str)
+                    self.emit_str(" to double\n")
+                    r = ext_r
+                }
+                let bc_r = self.alloc_ssa()
+                self.emit_str("  %")
+                self.emit_str(int_to_str(bc_r).as_ptr() as str)
+                self.emit_str(" = bitcast double %")
+                self.emit_str(int_to_str(r).as_ptr() as str)
+                self.emit_str(" to i64\n")
+                r = bc_r
             }
             arg_regs.push(r)
             i = i + 1usize

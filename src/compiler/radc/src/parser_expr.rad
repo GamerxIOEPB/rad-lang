@@ -5,38 +5,44 @@ import ast;
 
 impl Parser {
     fn get_binop_prec(self, op: i32) -> i32 {
-        if op == TOK_DOTDOT {
+        if op == TOK_PIPEGT {
             return 1
         }
-        if op == TOK_OROR {
+        if op == TOK_DOTDOT || op == TOK_DOTDOTEQ {
             return 2
         }
-        if op == TOK_ANDAND {
+        if op == TOK_QUESTIONQUESTION {
             return 3
         }
-        if op == TOK_PIPE {
+        if op == TOK_OROR {
             return 4
         }
-        if op == TOK_CARET {
+        if op == TOK_ANDAND {
             return 5
         }
-        if op == TOK_AMP {
+        if op == TOK_PIPE {
             return 6
         }
-        if op == TOK_EQEQ || op == TOK_NEQ {
+        if op == TOK_CARET {
             return 7
         }
-        if op == TOK_LT || op == TOK_LEQ || op == TOK_GT || op == TOK_GEQ {
+        if op == TOK_AMP {
             return 8
         }
-        if op == TOK_SHL || op == TOK_SHR {
+        if op == TOK_EQEQ || op == TOK_NEQ {
             return 9
         }
-        if op == TOK_PLUS || op == TOK_MINUS {
+        if op == TOK_LT || op == TOK_LEQ || op == TOK_GT || op == TOK_GEQ {
             return 10
         }
-        if op == TOK_STAR || op == TOK_SLASH || op == TOK_PERCENT {
+        if op == TOK_SHL || op == TOK_SHR {
             return 11
+        }
+        if op == TOK_PLUS || op == TOK_MINUS {
+            return 12
+        }
+        if op == TOK_STAR || op == TOK_SLASH || op == TOK_PERCENT {
+            return 13
         }
         return 0
     }
@@ -360,6 +366,7 @@ impl Parser {
             is_async: false,
             has_body: true,
             source_id: self.current_source_id,
+            default_exprs: Vec.new(),
         })
 
         return self.add_expr(Expr {
@@ -509,7 +516,7 @@ impl Parser {
             let amp_l = self.cur_tok_line()
             let amp_c = self.cur_tok_col()
             self.advance()
-            let operand = self.parse_expr(10)
+            let operand = self.parse_expr(14)
             return self.add_expr(Expr {
                 kind: EXPR_UNARY,
                 op: TOK_AMP,
@@ -573,11 +580,35 @@ impl Parser {
         if k == TOK_LBRACKET {
             self.advance()
             var elems = Vec.new()
-            while self.peek_kind() != TOK_RBRACKET && self.peek_kind() != TOK_EOF {
-                let e = self.parse_expr(0)
-                elems.push(e)
-                if !self.match_tok(TOK_COMMA) {
-                    break
+            if self.peek_kind() != TOK_RBRACKET && self.peek_kind() != TOK_EOF {
+                let first_e = self.parse_expr(0)
+                if self.match_tok(TOK_SEMI) {
+                    let count_e = self.parse_expr(0)
+                    self.expect_tok(TOK_RBRACKET, "]")
+                    elems.push(first_e)
+                    return self.add_expr(Expr {
+                        kind: EXPR_ARRAY_LITERAL,
+                        op: 1,
+                        int_val: 0i64,
+                        str_val: String.new(),
+                        target_type: String.new(),
+                        left: first_e,
+                        right: count_e,
+                        args: elems,
+                        field_name: String.new(),
+                        expr_line: tok_l,
+                        expr_col: tok_c,
+                    })
+                }
+                elems.push(first_e)
+                if self.match_tok(TOK_COMMA) {
+                    while self.peek_kind() != TOK_RBRACKET && self.peek_kind() != TOK_EOF {
+                        let e = self.parse_expr(0)
+                        elems.push(e)
+                        if !self.match_tok(TOK_COMMA) {
+                            break
+                        }
+                    }
                 }
             }
             self.expect_tok(TOK_RBRACKET, "]")
@@ -597,7 +628,7 @@ impl Parser {
         }
         if k == TOK_AWAIT || str_eq(self.peek_text(), "await") {
             self.advance()
-            let operand = self.parse_expr(10)
+            let operand = self.parse_expr(14)
             return self.add_expr(Expr {
                 kind: EXPR_AWAIT,
                 op: 0,
@@ -615,7 +646,7 @@ impl Parser {
         if k == TOK_MINUS || k == TOK_NOT || k == TOK_TILDE {
             let un_op = k + 0
             self.advance()
-            let operand = self.parse_expr(10)
+            let operand = self.parse_expr(14)
             return self.add_expr(Expr {
                 kind: EXPR_UNARY,
                 op: un_op,
@@ -902,12 +933,15 @@ impl Parser {
                         let p1 = self.pos + 1usize
                         if p1 < self.tokens.len {
                             let k1 = self.tokens.ptr[p1].kind
-                            if k1 == TOK_RBRACE {
+                            if k1 == TOK_RBRACE || k1 == TOK_DOTDOT {
                                 if is_upper {
                                     is_struct = true
                                 }
                             } else if (k1 == TOK_IDENT || k1 == TOK_HANDLE || k1 == TOK_PERFORM || k1 == TOK_RESUME || k1 == TOK_EFFECT || k1 == TOK_WITH || k1 == TOK_REQUIRES || k1 == TOK_ENSURES || k1 == TOK_ACTOR || k1 == TOK_ASYNC || k1 == TOK_AWAIT || k1 == TOK_DYN) && p1 + 1usize < self.tokens.len {
-                                if self.tokens.ptr[p1 + 1usize].kind == TOK_COLON {
+                                let k2 = self.tokens.ptr[p1 + 1usize].kind
+                                if k2 == TOK_COLON {
+                                    is_struct = true
+                                } else if is_upper && (k2 == TOK_COMMA || k2 == TOK_RBRACE) {
                                     is_struct = true
                                 }
                             }
@@ -917,15 +951,49 @@ impl Parser {
                 if is_struct {
                     self.advance()
                     var f_args = Vec.new()
+                    var f_names_enc = String.new()
+                    f_names_enc.push_byte(64u8) // '@' prefix marks braced field-named literal
+                    var spread_e = 0usize
+                    var first_fld = true
                     while self.peek_kind() != TOK_RBRACE && self.peek_kind() != TOK_EOF {
+                        if self.match_tok(TOK_DOTDOT) {
+                            spread_e = self.parse_expr(0)
+                            let _tc = self.match_tok(TOK_COMMA)
+                            break
+                        }
+                        let fld_l = self.cur_tok_line()
+                        let fld_c = self.cur_tok_col()
+                        let fld_name = String.from_str(self.peek_text())
                         let _fld = self.match_ident_or_kw()
-                        let _col = self.match_tok(TOK_COLON)
-                        let v = self.parse_expr(0)
+                        var v = 0usize
+                        if self.match_tok(TOK_COLON) {
+                            v = self.parse_expr(0)
+                        } else {
+                            v = self.add_expr(Expr {
+                                kind: EXPR_IDENT,
+                                op: 0,
+                                int_val: 0i64,
+                                str_val: String.from_str(fld_name.as_ptr() as str),
+                                target_type: String.new(),
+                                left: 0usize,
+                                right: 0usize,
+                                args: Vec.new(),
+                                field_name: String.new(),
+                                expr_line: fld_l,
+                                expr_col: fld_c,
+                            })
+                        }
+                        if !first_fld {
+                            f_names_enc.push_byte(124u8) // '|'
+                        }
+                        first_fld = false
+                        f_names_enc.push_str(fld_name.as_ptr() as str)
                         f_args.push(v)
                         if !self.match_tok(TOK_COMMA) {
                             break
                         }
                     }
+                    f_names_enc.push_byte(0u8)
                     let _rb = self.match_tok(TOK_RBRACE)
                     base = self.add_expr(Expr {
                         kind: EXPR_CALL,
@@ -934,9 +1002,9 @@ impl Parser {
                         str_val: String.new(),
                         target_type: String.new(),
                         left: base,
-                        right: 0usize,
+                        right: spread_e,
                         args: f_args,
-                        field_name: String.new(),
+                        field_name: f_names_enc,
                         expr_line: base_l,
                         expr_col: base_c,
                     })
@@ -1138,23 +1206,67 @@ impl Parser {
             }
             self.advance()
             let right = self.parse_expr(op_prec)
-            var b_kind = EXPR_BINARY
-            if bin_op == TOK_DOTDOT {
-                b_kind = EXPR_RANGE
+            if bin_op == TOK_PIPEGT {
+                let rk = self.exprs.ptr[right].kind
+                if rk == EXPR_CALL || rk == EXPR_METHOD_CALL {
+                    var pipe_args = Vec.new()
+                    pipe_args.push(left)
+                    var ai = 0usize
+                    let r_args_len = self.exprs.ptr[right].args.len
+                    while ai < r_args_len {
+                        pipe_args.push(self.exprs.ptr[right].args.ptr[ai])
+                        ai = ai + 1usize
+                    }
+                    let re = self.exprs.ptr[right]
+                    left = self.add_expr(Expr {
+                        kind: re.kind,
+                        op: re.op,
+                        int_val: re.int_val,
+                        str_val: String.from_str(re.str_val.as_ptr() as str),
+                        target_type: String.from_str(re.target_type.as_ptr() as str),
+                        left: re.left,
+                        right: re.right,
+                        args: pipe_args,
+                        field_name: String.from_str(re.field_name.as_ptr() as str),
+                        expr_line: re.expr_line,
+                        expr_col: re.expr_col,
+                    })
+                } else {
+                    var pipe_args = Vec.new()
+                    pipe_args.push(left)
+                    left = self.add_expr(Expr {
+                        kind: EXPR_CALL,
+                        op: 0,
+                        int_val: 0i64,
+                        str_val: String.new(),
+                        target_type: String.new(),
+                        left: right,
+                        right: 0usize,
+                        args: pipe_args,
+                        field_name: String.new(),
+                        expr_line: self.exprs.ptr[right].expr_line,
+                        expr_col: self.exprs.ptr[right].expr_col,
+                    })
+                }
+            } else {
+                var b_kind = EXPR_BINARY
+                if bin_op == TOK_DOTDOT || bin_op == TOK_DOTDOTEQ {
+                    b_kind = EXPR_RANGE
+                }
+                left = self.add_expr(Expr {
+                    kind: b_kind,
+                    op: bin_op,
+                    int_val: 0i64,
+                    str_val: String.new(),
+                    target_type: String.new(),
+                    left: left,
+                    right: right,
+                    args: Vec.new(),
+                    field_name: String.new(),
+                    expr_line: self.exprs.ptr[left].expr_line,
+                    expr_col: self.exprs.ptr[left].expr_col,
+                })
             }
-            left = self.add_expr(Expr {
-                kind: b_kind,
-                op: bin_op,
-                int_val: 0i64,
-                str_val: String.new(),
-                target_type: String.new(),
-                left: left,
-                right: right,
-                args: Vec.new(),
-                field_name: String.new(),
-                expr_line: self.exprs.ptr[left].expr_line,
-                expr_col: self.exprs.ptr[left].expr_col,
-            })
         }
 
         return left

@@ -20,7 +20,7 @@
             <a href="index.html" class="brand">
                 <span class="brand-logo">⚡</span>
                 <span class="brand-name">Rad</span>
-                <span class="brand-badge">v0.2.5</span>
+                <span class="brand-badge">v0.2.6</span>
             </a>
             <nav class="nav-links">
                 <a href="index.html#features">Features</a>
@@ -45,12 +45,60 @@
                 <p>All official versions of the self-contained Rad toolchain, direct standalone archive downloads, SHA256 checksums, and version-specific install commands.</p>
             </div>
 
-            <!-- Version 0.2.5 (Latest) -->
-            <article class="release-card latest-card" id="v0.2.5">
+            <!-- Version 0.2.6 (Latest) -->
+            <article class="release-card latest-card" id="v0.2.6">
+                <div class="release-card-header">
+                    <div class="release-title-group">
+                        <span class="release-version">Rad v0.2.6</span>
+                        <span class="release-badge-pill release-badge-latest">Latest Stable</span>
+                        <span class="release-date">Released December 2, 2026</span>
+                    </div>
+                    <a href="https://github.com/GamerxIOEPB/rad-lang/releases/tag/0.2.6" target="_blank" rel="noopener" class="github-release-btn">
+                        <span>View on GitHub ↗</span>
+                    </a>
+                </div>
+
+                <div class="release-section-title">Quick Install (v0.2.6)</div>
+                <div class="release-install-box">
+                    <code id="cmd-0-2-6">curl -fsSL https://raw.githubusercontent.com/GamerxIOEPB/rad-lang/main/install.sh | sh -s -- --version 0.2.6</code>
+                    <button class="copy-btn" onclick="copySnippet('cmd-0-2-6', this)">Copy</button>
+                </div>
+
+                <div class="release-highlights">
+                    <div class="release-section-title">Key Improvements & Features</div>
+                    <ul>
+                        <li><strong>Ergonomic Language Upgrade Wave:</strong> Compound assignments (<code>+=</code>..<code>>>=</code>), inclusive ranges (<code>..=</code>), nil-coalescing (<code>??</code>), pipeline operator (<code>|&gt;</code>), labeled loops &amp; targeted <code>break 'label</code> / <code>continue 'label</code>, raw strings (<code>r"..."</code>, <code>r#"..."#</code>), octal literals (<code>0o755</code>), compile-time <code>const</code> folding, trailing parameter defaults, array repeats (<code>[val; N]</code>), slice ranges, <code>if let</code> / <code>while let</code>, struct shorthand/spread/destructuring, <code>match</code> range patterns, and clean lexical variable shadowing.</li>
+                        <li><strong>Standalone <code>wasm32-unknown-unknown</code> Compilation Target:</strong> Compile pure-Rad library modules directly to WebAssembly binaries via <code>radc --target=wasm32-unknown-unknown</code> without requiring <code>fn main()</code>.</li>
+                        <li><strong>6 New Standard Library Modules:</strong> Added <code>std::uuid</code>, <code>std::semver</code>, <code>std::tar</code>, <code>std::metrics</code>, <code>std::dotenv</code>, and <code>std::bitset</code> to the core systems standard library.</li>
+                        <li><strong>26 Zero-Dependency Ecosystem Packages:</strong> Promoted <code>rad-yaml</code>, <code>rad-tui</code>, <code>rad-http</code>, <code>rad-gfx</code>, and <code>rad-sound</code> and introduced 8 new pure-Rad flagship engines: <code>rad-crypto</code>, <code>rad-wasm</code> (pure-Rad WebAssembly decoder &amp; VM), <code>rad-ml</code> (tensors &amp; autograd), <code>rad-ecs</code>, <code>rad-xml</code>, <code>rad-search</code> (BM25 + vector RRF), <code>rad-graph</code>, and <code>rad-regex</code> (Thompson NFA).</li>
+                        <li><strong>Pure-Rad QF_LIA SMT Contract Verifier (<code>rad verify</code>):</strong> In-process zero-dependency SMT contract checker validating <code>requires</code> / <code>ensures</code> predicates, finding concrete counterexamples, and exporting <code>--smt2</code>.</li>
+                        <li><strong>Interactive Multi-Line REPL &amp; Structured CI Reporting:</strong> Upgraded <code>rad repl</code> (multi-line blocks, auto-eval <code>=&gt;</code>, <code>:type</code>, <code>:ir</code>, <code>:vars</code>, <code>:load</code>, <code>:save</code>), <code>rad test --junit</code> / <code>--json</code>, <code>rad bench --json</code> / baseline tracking, and syntax-highlighted <code>rad doc</code>.</li>
+                        <li><strong>Zero-Dependency Self-Contained Install:</strong> Self-contained <code>make install</code> and deterministic Stage-2/Stage-3/Stage-4 self-hosting verification with Valgrind clean passes across all 26 libraries.</li>
+                    </ul>
+                </div>
+
+                <div class="release-assets-box">
+                    <div class="release-section-title">Standalone Package & Checksums</div>
+                    <div class="release-asset-item">
+                        <div class="asset-info">
+                            <a href="https://github.com/GamerxIOEPB/rad-lang/releases/download/0.2.6/rad-0.2.6-linux-x86_64.tar.xz" class="asset-name">
+                                rad-0.2.6-linux-x86_64.tar.xz
+                            </a>
+                            <span class="asset-hash">Official standalone static-PIE Linux x86_64 distribution</span>
+                        </div>
+                        <a href="https://github.com/GamerxIOEPB/rad-lang/releases/download/0.2.6/rad-0.2.6-linux-x86_64.tar.xz" class="btn-download">
+                            Download ↓
+                        </a>
+                    </div>
+                </div>
+            </article>
+
+            <!-- Version 0.2.5 (Previous) -->
+            <article class="release-card" id="v0.2.5">
                 <div class="release-card-header">
                     <div class="release-title-group">
                         <span class="release-version">Rad v0.2.5</span>
-                        <span class="release-badge-pill release-badge-latest">Latest Stable</span>
+                        <span class="release-badge-pill" style="background:var(--border-subtle); color:var(--text-muted);">Previous</span>
                         <span class="release-date">Released November 22, 2026</span>
                     </div>
                     <a href="https://github.com/GamerxIOEPB/rad-lang/releases/tag/0.2.5" target="_blank" rel="noopener" class="github-release-btn">

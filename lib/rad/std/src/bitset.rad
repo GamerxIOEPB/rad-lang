@@ -1,0 +1,150 @@
+// ==============================================================================
+// Rad Standard Library: Dense BitSet & Probabilistic BloomFilter (std/bitset)
+// ==============================================================================
+
+fn bitset_str_len(s: str) -> usize {
+    let p = s as *raw u8
+    var n = 0usize
+    while p[n] != 0u8 {
+        n = n + 1usize
+    }
+    return n
+}
+
+fn bitset_popcnt64(val: u64) -> usize {
+    var x = val
+    var c: usize = 0usize
+    while x != 0u64 {
+        x &= x - 1u64
+        c += 1usize
+    }
+    return c
+}
+
+fn bitset_hash_mix(s: str, seed: u64) -> u64 {
+    let p = s as *raw u8
+    let len = bitset_str_len(s)
+    var h: u64 = 14695981039346656037u64 ^ (seed * 0x9e3779b97f4a7c15u64)
+    var i: usize = 0usize
+    while i < len {
+        h ^= p[i] as u64
+        h *= 1099511628211u64
+        i += 1usize
+    }
+    h ^= h >> 33u64
+    h *= 0xff51afd7ed558ccdu64
+    h ^= h >> 33u64
+    return h
+}
+
+pub struct BitSet {
+    pub words: Vec<u64>,
+    pub nbits: usize,
+}
+
+impl BitSet {
+    pub fn new(nbits: usize) -> BitSet {
+        let nwords = (nbits + 63usize) / 64usize
+        var words: Vec<u64> = Vec.new()
+        var i: usize = 0usize
+        while i < nwords {
+            words.push(0u64)
+            i += 1usize
+        }
+        return BitSet { words: words, nbits: nbits }
+    }
+
+    pub fn set(var self, bit: usize) {
+        if bit >= self.nbits { return }
+        let w = bit / 64usize
+        let b = (bit % 64usize) as u64
+        self.words.ptr[w] |= 1u64 << b
+    }
+
+    pub fn clear(var self, bit: usize) {
+        if bit >= self.nbits { return }
+        let w = bit / 64usize
+        let b = (bit % 64usize) as u64
+        self.words.ptr[w] &= ~(1u64 << b)
+    }
+
+    pub fn test(self, bit: usize) -> bool {
+        if bit >= self.nbits { return false }
+        let w = bit / 64usize
+        let b = (bit % 64usize) as u64
+        return (self.words.ptr[w] & (1u64 << b)) != 0u64
+    }
+
+    pub fn count_ones(self) -> usize {
+        var total: usize = 0usize
+        var i: usize = 0usize
+        while i < self.words.len {
+            total += bitset_popcnt64(self.words.ptr[i])
+            i += 1usize
+        }
+        return total
+    }
+
+    pub fn union_with(var self, other: BitSet) {
+        var n = self.words.len
+        if other.words.len < n { n = other.words.len }
+        var i: usize = 0usize
+        while i < n {
+            self.words.ptr[i] |= other.words.ptr[i]
+            i += 1usize
+        }
+    }
+
+    pub fn intersect_with(var self, other: BitSet) {
+        var n = self.words.len
+        if other.words.len < n { n = other.words.len }
+        var i: usize = 0usize
+        while i < n {
+            self.words.ptr[i] &= other.words.ptr[i]
+            i += 1usize
+        }
+        while i < self.words.len {
+            self.words.ptr[i] = 0u64
+            i += 1usize
+        }
+    }
+}
+
+pub struct BloomFilter {
+    pub bits: BitSet,
+    pub num_hashes: usize,
+}
+
+impl BloomFilter {
+    pub fn new(num_bits: usize = 1024usize, num_hashes: usize = 4usize) -> BloomFilter {
+        return BloomFilter {
+            bits: BitSet::new(num_bits),
+            num_hashes: num_hashes,
+        }
+    }
+
+    pub fn add(var self, item: str) {
+        if self.bits.nbits == 0usize { return }
+        var k: usize = 0usize
+        while k < self.num_hashes {
+            let h = bitset_hash_mix(item, k as u64)
+            let idx = (h % (self.bits.nbits as u64)) as usize
+            self.bits.set(idx)
+            k += 1usize
+        }
+    }
+
+    pub fn might_contain(self, item: str) -> bool {
+        if self.bits.nbits == 0usize { return false }
+        var k: usize = 0usize
+        while k < self.num_hashes {
+            let h = bitset_hash_mix(item, k as u64)
+            let idx = (h % (self.bits.nbits as u64)) as usize
+            if !self.bits.test(idx) {
+                return false
+            }
+            k += 1usize
+        }
+        return true
+    }
+}

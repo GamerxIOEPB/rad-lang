@@ -1,0 +1,311 @@
+// ==============================================================================
+// rad-search — Pure-Rad Full-Text BM25 + Vector Similarity + Hybrid RRF Engine
+// ==============================================================================
+
+extern "C" {
+    fn log(x: f64) -> f64;
+    fn sqrt(x: f64) -> f64;
+}
+
+fn sr_str_len(s: str) -> usize {
+    let p = s as *raw u8
+    var n: usize = 0usize
+    while p[n] != 0u8 { n += 1usize }
+    return n
+}
+
+fn sr_str_eq(a: str, b: str) -> bool {
+    let pa = a as *raw u8
+    let pb = b as *raw u8
+    var i: usize = 0usize
+    while pa[i] != 0u8 && pb[i] != 0u8 {
+        if pa[i] != pb[i] { return false }
+        i += 1usize
+    }
+    return pa[i] == pb[i]
+}
+
+fn sr_to_lower_alnum(ch: u8) -> u8 {
+    if ch >= 65u8 && ch <= 90u8 { return ch + 32u8 }
+    if (ch >= 97u8 && ch <= 122u8) || (ch >= 48u8 && ch <= 57u8) { return ch }
+    return 0u8
+}
+
+pub fn tokenize_terms(text: str) -> Vec<String> {
+    var tokens: Vec<String> = Vec.new()
+    let p = text as *raw u8
+    let n = sr_str_len(text)
+    var cur = String.new()
+    for i in 0usize..n {
+        let lc = sr_to_lower_alnum(p[i])
+        if lc != 0u8 {
+            cur.push_byte(lc)
+        } else if cur.len() > 0usize {
+            tokens.push(cur)
+            cur = String.new()
+        }
+    }
+    if cur.len() > 0usize {
+        tokens.push(cur)
+    }
+    return tokens
+}
+
+pub struct SearchHit {
+    pub doc_id: usize,
+    pub score: f64,
+}
+
+struct Posting {
+    doc_id: usize,
+    tf: f64,
+}
+
+struct TermPostings {
+    term: String,
+    postings: Vec<Posting>,
+}
+
+pub struct InvertedIndex {
+    terms: Vec<TermPostings>,
+    doc_lens: Vec<f64>,
+    total_len: f64,
+    doc_count: usize,
+}
+
+impl InvertedIndex {
+    pub fn new() -> InvertedIndex {
+        return InvertedIndex {
+            terms: Vec.new(),
+            doc_lens: Vec.new(),
+            total_len: 0.0,
+            doc_count: 0usize,
+        }
+    }
+
+    fn find_term_idx(self, term: str) -> i64 {
+        for i in 0usize..self.terms.len {
+            if sr_str_eq(self.terms.ptr[i].term.as_ptr() as str, term) {
+                return i as i64
+            }
+        }
+        return -1i64
+    }
+
+    pub fn add_document(var self, doc_id: usize, text: str) {
+        let toks = tokenize_terms(text)
+        while self.doc_lens.len <= doc_id {
+            self.doc_lens.push(0.0)
+        }
+        let dl = toks.len as f64
+        self.doc_lens.ptr[doc_id] = dl
+        self.total_len += dl
+        self.doc_count += 1usize
+
+        for ti in 0usize..toks.len {
+            let tstr = toks.ptr[ti].as_ptr() as str
+            var tidx = self.find_term_idx(tstr)
+            if tidx < 0i64 {
+                tidx = self.terms.len as i64
+                self.terms.push(TermPostings {
+                    term: String.from_str(tstr),
+                    postings: Vec.new(),
+                })
+            }
+            var posts = self.terms.ptr[tidx as usize].postings
+            var found = false
+            for pi in 0usize..posts.len {
+                if posts.ptr[pi].doc_id == doc_id {
+                    posts.ptr[pi].tf += 1.0
+                    found = true
+                    break
+                }
+            }
+            if !found {
+                posts.push(Posting { doc_id: doc_id, tf: 1.0 })
+            }
+            self.terms.ptr[tidx as usize].postings = posts
+        }
+    }
+
+    pub fn search_bm25(self, query: str, top_k: usize) -> Vec<SearchHit> {
+        var scores: Vec<f64> = Vec.new()
+        for _i in 0usize..self.doc_lens.len { scores.push(0.0) }
+        if self.doc_count == 0usize { return Vec.new() }
+
+        let avgdl = self.total_len / (self.doc_count as f64)
+        let n_docs = self.doc_count as f64
+        let k1 = 1.5
+        let b = 0.75
+
+        let qtoks = tokenize_terms(query)
+        for qi in 0usize..qtoks.len {
+            let tidx = self.find_term_idx(qtoks.ptr[qi].as_ptr() as str)
+            if tidx < 0i64 { continue }
+            let tp = self.terms.ptr[tidx as usize]
+            let df = tp.postings.len as f64
+            let idf = log((n_docs - df + 0.5) / (df + 0.5) + 1.0)
+            for pi in 0usize..tp.postings.len {
+                let p = tp.postings.ptr[pi]
+                let dl = self.doc_lens.ptr[p.doc_id]
+                let tf = p.tf
+                let denom = tf + k1 * (1.0 - b + b * (dl / avgdl))
+                let contrib = idf * ((tf * (k1 + 1.0)) / denom)
+                scores.ptr[p.doc_id] += contrib
+            }
+        }
+
+        var hits: Vec<SearchHit> = Vec.new()
+        for did in 0usize..scores.len {
+            if scores.ptr[did] > 0.0 {
+                hits.push(SearchHit { doc_id: did, score: scores.ptr[did] })
+            }
+        }
+        // Selection/insertion sort descending
+        for i in 0usize..hits.len {
+            var best = i
+            for j in (i + 1usize)..hits.len {
+                if hits.ptr[j].score > hits.ptr[best].score {
+                    best = j
+                }
+            }
+            if best != i {
+                let tmp = hits.ptr[i]
+                hits.ptr[i] = hits.ptr[best]
+                hits.ptr[best] = tmp
+            }
+        }
+        var out: Vec<SearchHit> = Vec.new()
+        for i in 0usize..hits.len {
+            if out.len < top_k { out.push(hits.ptr[i]) }
+        }
+        return out
+    }
+}
+
+pub struct VectorEntry {
+    pub doc_id: usize,
+    pub vec: Vec<f64>,
+}
+
+pub struct VectorIndex {
+    pub entries: Vec<VectorEntry>,
+}
+
+pub fn cosine_similarity(a: Vec<f64>, b: Vec<f64>) -> f64 {
+    var n = a.len
+    if b.len < n { n = b.len }
+    if n == 0usize { return 0.0 }
+    var dot = 0.0
+    var na = 0.0
+    var nb = 0.0
+    for i in 0usize..n {
+        let va = a.ptr[i]
+        let vb = b.ptr[i]
+        dot += va * vb
+        na += va * va
+        nb += vb * vb
+    }
+    if na <= 0.0 || nb <= 0.0 { return 0.0 }
+    return dot / (sqrt(na) * sqrt(nb))
+}
+
+impl VectorIndex {
+    pub fn new() -> VectorIndex {
+        return VectorIndex { entries: Vec.new() }
+    }
+
+    pub fn add(var self, doc_id: usize, emb: Vec<f64>) {
+        self.entries.push(VectorEntry { doc_id: doc_id, vec: emb })
+    }
+
+    pub fn search(self, query_emb: Vec<f64>, top_k: usize) -> Vec<SearchHit> {
+        var hits: Vec<SearchHit> = Vec.new()
+        for i in 0usize..self.entries.len {
+            let s = cosine_similarity(query_emb, self.entries.ptr[i].vec)
+            hits.push(SearchHit { doc_id: self.entries.ptr[i].doc_id, score: s })
+        }
+        for i in 0usize..hits.len {
+            var best = i
+            for j in (i + 1usize)..hits.len {
+                if hits.ptr[j].score > hits.ptr[best].score {
+                    best = j
+                }
+            }
+            if best != i {
+                let tmp = hits.ptr[i]
+                hits.ptr[i] = hits.ptr[best]
+                hits.ptr[best] = tmp
+            }
+        }
+        var out: Vec<SearchHit> = Vec.new()
+        for i in 0usize..hits.len {
+            if out.len < top_k { out.push(hits.ptr[i]) }
+        }
+        return out
+    }
+}
+
+/// Reciprocal Rank Fusion across lexical (BM25) and semantic (Vector) result lists.
+pub fn rrf_fuse(list_a: Vec<SearchHit>, list_b: Vec<SearchHit>, rrf_k: f64, top_k: usize) -> Vec<SearchHit> {
+    var doc_ids: Vec<usize> = Vec.new()
+    var fused_scores: Vec<f64> = Vec.new()
+
+    for ra in 0usize..list_a.len {
+        let did = list_a.ptr[ra].doc_id
+        let inc = 1.0 / (rrf_k + ((ra + 1usize) as f64))
+        var found = false
+        for di in 0usize..doc_ids.len {
+            if doc_ids.ptr[di] == did {
+                fused_scores.ptr[di] += inc
+                found = true
+                break
+            }
+        }
+        if !found {
+            doc_ids.push(did)
+            fused_scores.push(inc)
+        }
+    }
+
+    for rb in 0usize..list_b.len {
+        let did = list_b.ptr[rb].doc_id
+        let inc = 1.0 / (rrf_k + ((rb + 1usize) as f64))
+        var found = false
+        for di in 0usize..doc_ids.len {
+            if doc_ids.ptr[di] == did {
+                fused_scores.ptr[di] += inc
+                found = true
+                break
+            }
+        }
+        if !found {
+            doc_ids.push(did)
+            fused_scores.push(inc)
+        }
+    }
+
+    var hits: Vec<SearchHit> = Vec.new()
+    for i in 0usize..doc_ids.len {
+        hits.push(SearchHit { doc_id: doc_ids.ptr[i], score: fused_scores.ptr[i] })
+    }
+    for i in 0usize..hits.len {
+        var best = i
+        for j in (i + 1usize)..hits.len {
+            if hits.ptr[j].score > hits.ptr[best].score {
+                best = j
+            }
+        }
+        if best != i {
+            let tmp = hits.ptr[i]
+            hits.ptr[i] = hits.ptr[best]
+            hits.ptr[best] = tmp
+        }
+    }
+    var out: Vec<SearchHit> = Vec.new()
+    for i in 0usize..hits.len {
+        if out.len < top_k { out.push(hits.ptr[i]) }
+    }
+    return out
+}
+

@@ -1,0 +1,68 @@
+import "../src/lib.rad";
+
+fn main() -> i32 {
+    println("1. Crafting real WASM binary module exporting add(i32, i32) & fib(i32)...");
+    // Hand-assembled valid WebAssembly 1.0 module:
+    // Type 0: (i32, i32) -> i32; Type 1: (i32) -> i32
+    // Func 0 (add): local.get 0, local.get 1, i32.add, end
+    // Func 1 (fib): if (n <= 1) return n; else return fib(n-1) + fib(n-2)
+    let wasm_raw = [
+        // Magic + version 1
+        0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00,
+        // Type section (id=1, size=12): 2 types
+        0x01, 12, 2,
+          0x60, 2, 0x7f, 0x7f, 1, 0x7f,
+          0x60, 1, 0x7f, 1, 0x7f,
+        // Function section (id=3, size=3): 2 funcs -> types [0, 1]
+        0x03, 3, 2, 0, 1,
+        // Export section (id=7, size=13): "add" -> func 0, "fib" -> func 1
+        0x07, 13, 2,
+          3, 97, 100, 100, 0x00, 0,
+          3, 102, 105, 98, 0x00, 1,
+        // Code section (id=10, size=38)
+        // Body 0 (add): size=7: 0 locals, local.get 0, local.get 1, i32.add, end
+        // Body 1 (fib): size=28: 0 locals,
+        //   local.get 0, i32.const 1, i32.le_s, if(0x7f), local.get 0,
+        //   else, local.get 0, i32.const 1, i32.sub, call 1,
+        //         local.get 0, i32.const 2, i32.sub, call 1, i32.add, end, end
+        0x0a, 38, 2,
+          7, 0, 0x20, 0, 0x20, 1, 0x6a, 0x0b,
+          28, 0,
+            0x20, 0, 0x41, 1, 0x4c,
+            0x04, 0x7f,
+              0x20, 0,
+            0x05,
+              0x20, 0, 0x41, 1, 0x6b, 0x10, 1,
+              0x20, 0, 0x41, 2, 0x6b, 0x10, 1,
+              0x6a,
+            0x0b,
+          0x0b
+    ]
+    var bytes: Vec<u8> = Vec.new()
+    for i in 0usize..wasm_raw.len { bytes.push(wasm_raw[i] as u8) }
+
+    let mod_val = WasmModule::decode(bytes)
+    if let Option::Some(m) = mod_val {
+        var vm = WasmVm::instantiate(m)
+        var add_args: Vec<i64> = Vec.new()
+        add_args.push(19i64); add_args.push(23i64)
+        let s = vm.call("add", add_args) ?? -1i64
+        if s != 42i64 {
+            println("FAIL: wasm add(19, 23) != 42")
+            return 1
+        }
+        var fib_args: Vec<i64> = Vec.new()
+        fib_args.push(10i64)
+        let f10 = vm.call("fib", fib_args) ?? -1i64
+        if f10 != 55i64 {
+            println(f"FAIL: wasm fib(10) != 55 (got {f10})")
+            return 1
+        }
+    } else {
+        println("FAIL: WasmModule::decode rejected valid binary")
+        return 1
+    }
+
+    println("rad-wasm tests PASSED")
+    return 0
+}

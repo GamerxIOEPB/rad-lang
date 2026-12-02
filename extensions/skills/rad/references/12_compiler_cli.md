@@ -22,7 +22,7 @@ radc <file1.rad> [file2.rad ...] [options]
 | `--check` | Lex, parse, and analyze source files for syntax and semantic errors without code generation | Disabled |
 | `--color <auto\|always\|never>` | Set ANSI terminal diagnostic color styling mode | `auto` |
 | `--error-format=json` | Emit machine-readable structured JSON compiler diagnostics | Disabled |
-| `--target <triple>` | Set compilation target architecture | `x86_64-unknown-linux-musl` |
+| `--target <triple>` | Set compilation target architecture (`x86_64-unknown-linux-musl`, `wasm32-unknown-unknown`) | `x86_64-unknown-linux-musl` |
 | `--sysroot <dir>` | Override canonical target sysroot directory | Autodetected via `$RAD_HOME` |
 | `-V`, `--version` | Display compiler version and build information | — |
 

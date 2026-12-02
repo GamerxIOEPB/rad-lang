@@ -10,7 +10,7 @@ if [[ ! -x "$RAD_BIN" || ! -x "$RADC_BIN" ]]; then
     exit 1
 fi
 
-echo "=== [1/6] Checking scripts/rad_sources.env completeness ==="
+echo "=== [1/9] Checking scripts/rad_sources.env completeness ==="
 source "$ROOT_DIR/scripts/rad_sources.env"
 
 for f in "$ROOT_DIR"/src/compiler/radc/src/*.rad; do
@@ -47,7 +47,7 @@ echo "PASS: scripts/rad_sources.env covers all compiler and rad_pm sources"
 TMP_WORK="$(mktemp -d /tmp/rad_cli_test.XXXXXX)"
 trap 'rm -rf "$TMP_WORK"' EXIT
 
-echo "=== [2/6] Testing rad new / check / fmt ==="
+echo "=== [2/9] Testing rad new / check / fmt ==="
 cd "$TMP_WORK"
 "$RAD_BIN" new cli_smoke_pkg
 cd "$TMP_WORK/cli_smoke_pkg"
@@ -55,7 +55,7 @@ cd "$TMP_WORK/cli_smoke_pkg"
 "$RAD_BIN" fmt --check
 echo "PASS: rad new, check, and fmt --check"
 
-echo "=== [3/6] Testing rad doc ==="
+echo "=== [3/9] Testing rad doc ==="
 "$RAD_BIN" doc
 if [[ ! -d "$TMP_WORK/cli_smoke_pkg/target/doc" ]]; then
     echo "FAIL: rad doc did not generate target/doc" >&2
@@ -63,26 +63,86 @@ if [[ ! -d "$TMP_WORK/cli_smoke_pkg/target/doc" ]]; then
 fi
 echo "PASS: rad doc generated HTML documentation"
 
-echo "=== [4/6] Testing rad verify (valid + invalid) ==="
-"$RAD_BIN" verify src/main.rad | grep -q "Verification succeeded"
-cat > "$TMP_WORK/bad_verify.rad" <<'EOF'
+echo "=== [4/9] Testing rad verify (QF_LIA SMT valid + --smt2 + counterexample fail) ==="
+cat > "$TMP_WORK/good_contract.rad" <<'EOF'
+fn clamp_positive(x: i64) -> i64
+    requires x > 5
+    ensures x >= 6
+{
+    return x
+}
 fn main() -> i32 {
-    let x: i32 = "not_an_int"
-    return 0
+    return (clamp_positive(10) - 10) as i32
 }
 EOF
-if "$RAD_BIN" verify "$TMP_WORK/bad_verify.rad" >/dev/null 2>&1; then
-    echo "FAIL: rad verify unexpectedly succeeded on invalid file" >&2
+"$RAD_BIN" verify "$TMP_WORK/good_contract.rad" --smt2 "$TMP_WORK/out.smt2" | grep -q "Verification succeeded"
+grep -q "(set-logic QF_LIA)" "$TMP_WORK/out.smt2"
+
+cat > "$TMP_WORK/bad_contract.rad" <<'EOF'
+fn broken_contract(x: i64) -> i64
+    requires x > 10
+    ensures x < 5
+{
+    return x
+}
+fn main() -> i32 { return 0 }
+EOF
+if "$RAD_BIN" verify "$TMP_WORK/bad_contract.rad" >/dev/null 2>&1; then
+    echo "FAIL: rad verify unexpectedly passed contradictory QF_LIA contract" >&2
     exit 1
 fi
-echo "PASS: rad verify validates and rejects invalid files"
+echo "PASS: rad verify validates QF_LIA contracts, writes SMT2, and catches counterexamples"
 
-echo "=== [5/6] Testing rad repl (piped stdin) ==="
-REPL_OUT="$(printf 'let x = 21 * 2\nprintln(f"REPL_VAL={x}")\n:quit\n' | "$RAD_BIN" repl)"
-echo "$REPL_OUT" | grep -q "REPL_VAL=42"
-echo "PASS: rad repl evaluates stateful expressions"
+echo "=== [5/9] Testing rad repl (multi-line, auto-eval, :ir, :type) ==="
+REPL_OUT="$(printf '21 * 2\nlet x = 21 * 2\nfn dbl(n: i64) -> i64 {\n  return n * 2\n}\n:type x\n:ir x + 1\ndbl(x)\n:quit\n' | "$RAD_BIN" repl)"
+echo "$REPL_OUT" | grep -q "=> 42"
+echo "$REPL_OUT" | grep -q "type: i64"
+echo "$REPL_OUT" | grep -q "@__repl_probe"
+echo "$REPL_OUT" | grep -q "=> 84"
+echo "PASS: rad repl evaluates multi-line blocks, auto-prints values, :type, and :ir"
 
-echo "=== [6/6] Checking rad --version and rad --help ==="
+echo "=== [6/9] Testing rad test --junit ==="
+cat > "$TMP_WORK/cli_smoke_pkg/src/main.rad" <<'EOF'
+#[test]
+fn test_smoke_v026() {
+    let x = 2 + 2
+    if x != 4 { panic("math") }
+}
+fn main() -> i32 { return 0 }
+EOF
+"$RAD_BIN" test --junit "$TMP_WORK/junit.xml" | grep -q "JUnit XML report written"
+grep -q 'name="test_smoke_v026"' "$TMP_WORK/junit.xml"
+echo "PASS: rad test --junit generated valid XML report"
+
+echo "=== [7/9] Testing rad bench --json and baselines ==="
+mkdir -p "$TMP_WORK/cli_smoke_pkg/benches"
+cat > "$TMP_WORK/cli_smoke_pkg/benches/smoke_bench.rad" <<'EOF'
+#[bench]
+fn bench_add(b: *raw var Bencher) {
+    var i = 0i64
+    var acc = 0i64
+    while i < b.n {
+        acc += i
+        i += 1i64
+    }
+}
+EOF
+"$RAD_BIN" bench --json --save-baseline base | grep -q '"name":"bench_add"'
+"$RAD_BIN" bench --baseline base | grep -q "Baseline comparison vs 'base'"
+echo "PASS: rad bench --json, --save-baseline, and --baseline work"
+
+echo "=== [8/9] Testing --target=wasm32-unknown-unknown module compilation ==="
+cat > "$TMP_WORK/wasm_mod.rad" <<'EOF'
+#[export]
+pub fn wasm_add(a: i32, b: i32) -> i32 {
+    return a + b
+}
+EOF
+"$RADC_BIN" --target=wasm32-unknown-unknown "$TMP_WORK/wasm_mod.rad" -o "$TMP_WORK/wasm_mod.wasm"
+python3 -c "import sys; d=open('$TMP_WORK/wasm_mod.wasm','rb').read(4); assert d==b'\x00asm', d"
+echo "PASS: wasm32-unknown-unknown standalone module compiled cleanly"
+
+echo "=== [9/9] Checking rad --version and rad --help ==="
 "$RAD_BIN" --version | grep -q "rad "
 "$RAD_BIN" --help | grep -q "verify"
 echo "PASS: all CLI toolchain checks passed"

@@ -40,6 +40,9 @@ struct Codegen {
     fn_defer_metas: Vec<DeferThunkMeta>,
     pending_defer_thunks: Vec<usize>,
     closure_metas: Vec<ClosureMeta>,
+    loop_label_names: Vec<String>,
+    scope_var_names: Vec<String>,
+    scope_var_types: Vec<String>,
 }
 
 impl Codegen {
@@ -120,7 +123,9 @@ impl Codegen {
         header.push_str("declare i32 @fflush(ptr)\n")
         header.push_str("declare i32 @atexit(ptr)\n")
         header.push_str("declare i32 @snprintf(ptr, i64, ptr, ...)\n")
-        header.push_str("declare i64 @strtoll(ptr, ptr, i32)\n\n")
+        header.push_str("declare i64 @strtoll(ptr, ptr, i32)\n")
+        header.push_str("declare ptr @memcpy(ptr, ptr, i64)\n")
+        header.push_str("declare i64 @strlen(ptr)\n\n")
 
         let is_wasm_target = str_starts_with(self.target.as_ptr() as str, "wasm32")
         // Emit extern function declarations
@@ -130,6 +135,7 @@ impl Codegen {
             if !func.has_body {
                 let fname = func.fn_name.as_ptr() as str
                 if !str_eq(fname, "malloc") && !str_eq(fname, "free") && !str_eq(fname, "realloc") &&
+                   !str_eq(fname, "memcpy") && !str_eq(fname, "strlen") &&
                    !str_eq(fname, "system") && !str_eq(fname, "puts") && !str_eq(fname, "printf") &&
                    !str_eq(fname, "fopen") && !str_eq(fname, "fclose") && !str_eq(fname, "fread") &&
                    !str_eq(fname, "fwrite") && !str_eq(fname, "fseek") && !str_eq(fname, "ftell") &&
@@ -703,6 +709,8 @@ impl Codegen {
             self.allocated_vars = Vec.new()
             self.fn_defer_metas = Vec.new()
             self.pending_defer_thunks = Vec.new()
+            self.scope_var_names = Vec.new()
+            self.scope_var_types = Vec.new()
 
             if str_starts_with(fname, "__rad_lambda_") && self.is_lambda_capturing(f_idx) {
                 let caps = self.get_lambda_caps(f_idx)
@@ -728,6 +736,10 @@ impl Codegen {
             if is_main_entry || is_user_main {
                 self.allocated_vars.push(String.from_str("argc"))
                 self.allocated_vars.push(String.from_str("argv"))
+                self.scope_var_names.push(String.from_str("argc"))
+                self.scope_var_types.push(String.from_str("i32"))
+                self.scope_var_names.push(String.from_str("argv"))
+                self.scope_var_types.push(String.from_str("*raw *raw u8"))
                 self.fn_allocas.push_str("  %argc.addr = alloca i32, align 4\n")
                 self.fn_allocas.push_str("  store i32 %argc, ptr %argc.addr, align 4\n")
                 self.fn_allocas.push_str("  %argv.addr = alloca ptr, align 8\n")
@@ -742,6 +754,8 @@ impl Codegen {
                     let p_ty = func.param_types.ptr[pi].as_ptr() as str
                     let llvm_ty = self.emit_llvm_type(p_ty)
                     self.allocated_vars.push(String.from_str(pname))
+                    self.scope_var_names.push(String.from_str(pname))
+                    self.scope_var_types.push(String.from_str(p_ty))
 
                     self.fn_allocas.push_str("  %")
                     self.fn_allocas.push_str(pname)
@@ -780,6 +794,7 @@ impl Codegen {
             self.loop_defer_stack = Vec.new()
             self.loop_cond_labels = Vec.new()
             self.loop_end_labels = Vec.new()
+            self.loop_label_names = Vec.new()
             var si = 0usize
             var has_returned = false
             while si < func.body.len {
@@ -992,6 +1007,9 @@ impl Codegen {
                 self.loop_defer_stack = Vec.new()
                 self.loop_cond_labels = Vec.new()
                 self.loop_end_labels = Vec.new()
+                self.loop_label_names = Vec.new()
+                self.scope_var_names = Vec.new()
+                self.scope_var_types = Vec.new()
 
                 var ci = 0usize
                 while ci < cap_vars.len {
@@ -1092,7 +1110,7 @@ impl Codegen {
             }
             full_module.push_str("!llvm.dbg.cu = !{!0}\n")
             full_module.push_str("!llvm.module.flags = !{!1, !2}\n\n")
-            full_module.push_str("!0 = distinct !DICompileUnit(language: DW_LANG_C99, file: !3, producer: \"radc 0.2.5\", isOptimized: false, runtimeVersion: 0, emissionKind: FullDebug, splitDebugInlining: false, nameTableKind: None)\n")
+            full_module.push_str("!0 = distinct !DICompileUnit(language: DW_LANG_C99, file: !3, producer: \"radc 0.2.6\", isOptimized: false, runtimeVersion: 0, emissionKind: FullDebug, splitDebugInlining: false, nameTableKind: None)\n")
             full_module.push_str("!1 = !{i32 7, !\"Dwarf Version\", i32 5}\n")
             full_module.push_str("!2 = !{i32 2, !\"Debug Info Version\", i32 3}\n")
             full_module.push_str("!3 = !DIFile(filename: \"")

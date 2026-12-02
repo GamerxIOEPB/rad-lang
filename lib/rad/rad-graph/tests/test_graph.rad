@@ -1,0 +1,74 @@
+import "../src/lib.rad";
+
+fn main() -> i32 {
+    println("1. Testing BFS, DFS & Dijkstra shortest path...");
+    var g = Graph::new(6usize, true)
+    g.add_edge(0usize, 1usize, 4.0)
+    g.add_edge(0usize, 2usize, 2.0)
+    g.add_edge(2usize, 1usize, 1.0)
+    g.add_edge(1usize, 3usize, 5.0)
+    g.add_edge(2usize, 3usize, 8.0)
+    g.add_edge(3usize, 4usize, 2.0)
+    g.add_edge(4usize, 5usize, 1.0)
+
+    let bfs_ord = g.bfs(0usize)
+    let dfs_ord = g.dfs(0usize)
+    if bfs_ord.len != 6usize || dfs_ord.len != 6usize {
+        println("FAIL: BFS/DFS did not visit all 6 reachable vertices")
+        return 1
+    }
+
+    let sp = g.shortest_path(0usize, 5usize)
+    if let Option::Some(pr) = sp {
+        // 0 -> 2 (2) -> 1 (1) -> 3 (5) -> 4 (2) -> 5 (1) = 11.0
+        if pr.dist < 10.99 || pr.dist > 11.01 || pr.path.len != 6usize {
+            println("FAIL: Dijkstra shortest path dist or length mismatch")
+            return 1
+        }
+    } else {
+        println("FAIL: Dijkstra returned None for reachable node 5")
+        return 1
+    }
+
+    println("2. Testing Kahn topological sort + cycle rejection...");
+    let topo = g.topo_sort()
+    if let Option::Some(ord) = topo {
+        if ord.len != 6usize || ord.ptr[0usize] != 0usize {
+            println("FAIL: topological ordering invalid")
+            return 1
+        }
+    } else {
+        println("FAIL: DAG rejected by topo_sort")
+        return 1
+    }
+    g.add_edge(5usize, 0usize, 1.0) // add cycle
+    if let Option::Some(_) = g.topo_sort() {
+        println("FAIL: cyclic graph should yield None from topo_sort")
+        return 1
+    }
+
+    println("3. Testing Kruskal MST & PageRank convergence...");
+    var ug = Graph::new(4usize, false)
+    ug.add_edge(0usize, 1usize, 10.0)
+    ug.add_edge(0usize, 2usize, 6.0)
+    ug.add_edge(0usize, 3usize, 5.0)
+    ug.add_edge(1usize, 3usize, 15.0)
+    ug.add_edge(2usize, 3usize, 4.0)
+    let mst = ug.kruskal_mst()
+    // Optimal MST: (2,3)=4 + (0,3)=5 + (0,1)=10 = 19.0
+    if mst.edges.len != 3usize || mst.total_weight < 18.99 || mst.total_weight > 19.01 {
+        println("FAIL: Kruskal MST weight != 19.0")
+        return 1
+    }
+
+    let pr = ug.pagerank(0.85, 25usize)
+    var sum = 0.0
+    for i in 0usize..pr.len { sum += pr.ptr[i] }
+    if sum < 0.99 || sum > 1.01 {
+        println("FAIL: PageRank vector does not sum to 1.0")
+        return 1
+    }
+
+    println("rad-graph tests PASSED")
+    return 0
+}

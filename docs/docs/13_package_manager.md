@@ -172,7 +172,17 @@ rad doc lib/rad/alloc/src/vec.rad
 
 Features include responsive dark theme, real-time symbol search filter, category summary counters, and code signature formatting.
 
-### 5. `rad toolchain <subcommand>`
+### 5. `rad verify <file> [--smt2 <path>]`
+Runs an integrated, zero-dependency pure-Rad QF_LIA SMT verifier on `requires` / `ensures` function contracts, reporting counterexamples automatically or exporting SMT-LIB2 scripts via `--smt2`.
+
+### 6. `rad repl`
+Starts an interactive read-eval-print loop supporting multi-line blocks, automatic expression printing (`=> value`), `:type <expr>`, `:ir <expr>`, `:vars`, `:load <file>`, and `:save <file>`.
+
+### 7. `rad test` & `rad bench` Structured Reporting
+- `rad test [--junit <path>] [--json]` captures per-test timings and exports JUnit XML or JSON reports for CI pipelines.
+- `rad bench [--json] [--save-baseline <name>] [--baseline <name>]` tracks benchmark regressions across commits with zero external tooling.
+
+### 8. `rad toolchain <subcommand>`
 Manages and verifies toolchain installations:
 
 ```bash
@@ -313,7 +323,7 @@ description = "A terminal adventure game written in pure Rad"
 license = "MIT"
 authors = ["Your Name <you@example.com>"]
 repository = "https://github.com/username/my_game"
-min_rad_version = "0.2.5"
+min_rad_version = "0.2.6"
 
 [dependencies]
 rad-tui = "0.1.0"

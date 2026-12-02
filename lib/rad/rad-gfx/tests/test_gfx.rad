@@ -1,0 +1,27 @@
+import "../src/lib.rad";
+
+fn main() -> i32 {
+    println("1. Testing Canvas creation, fill, and raster primitives...");
+    var canvas = Canvas.new(32usize, 24usize);
+    canvas.fill_rect(4usize, 4usize, 10usize, 8usize, Color.cyan());
+    canvas.draw_line(0i64, 0i64, 31i64, 23i64, Color.red());
+    canvas.draw_circle(16i64, 12i64, 6i64, Color.green());
+    canvas.fill_circle(16i64, 12i64, 3i64, Color.yellow());
+    canvas.draw_text(2usize, 2usize, "RAD", Color.white());
+
+    let p = canvas.get_pixel(5usize, 5usize);
+    if p.r == 0u8 && p.g == 0u8 && p.b == 0u8 {
+        println("FAIL: expected colored pixel at (5,5)");
+        return 1;
+    }
+
+    let ppm_path = "/tmp/rad_gfx_test_out.ppm";
+    if !canvas.save_ppm(ppm_path) {
+        println("FAIL: save_ppm returned false");
+        return 1;
+    }
+    let _rm = remove(ppm_path);
+
+    println("rad-gfx tests PASSED");
+    return 0;
+}

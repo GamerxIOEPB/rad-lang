@@ -99,7 +99,7 @@ impl LspEngine {
         return LspEngine {
             documents: Vec.new(),
             server_name: String.from_str("rad-lsp"),
-            server_version: String.from_str("0.2.5"),
+            server_version: String.from_str("0.2.6"),
             is_initialized: false,
         };
     }
@@ -116,7 +116,7 @@ impl LspEngine {
         caps.push_str("\"renameProvider\":true,");
         caps.push_str("\"documentSymbolProvider\":true,");
         caps.push_str("\"documentFormattingProvider\":true");
-        caps.push_str("},\"serverInfo\":{\"name\":\"rad-lsp\",\"version\":\"0.2.5\"}}");
+        caps.push_str("},\"serverInfo\":{\"name\":\"rad-lsp\",\"version\":\"0.2.6\"}}");
         return caps;
     }
 

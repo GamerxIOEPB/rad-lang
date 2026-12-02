@@ -168,6 +168,178 @@ impl Codegen {
         let right_id = ep[expr_id].right
         let bin_op = ep[expr_id].op
 
+        if bin_op == TOK_QUESTIONQUESTION {
+            let is_res_ptr = self.is_expr_ptr(right_id)
+            let is_res_flt = self.is_expr_float(right_id)
+            var is_opt = false
+            var l_ty = self.get_expr_struct_name(left_id)
+            if str_len(l_ty) == 0usize && ep[left_id].kind == EXPR_IDENT {
+                l_ty = self.get_raw_var_type(ep[left_id].str_val.as_ptr() as str)
+            }
+            if str_eq(l_ty, "Option") || str_starts_with(l_ty, "Option<") || str_eq(l_ty, "Result") || str_starts_with(l_ty, "Result<") {
+                is_opt = true
+            } else if ep[left_id].kind == EXPR_IDENT {
+                let ln = ep[left_id].str_val.as_ptr() as str
+                if str_eq(ln, "None") || str_eq(ln, "Option::None") {
+                    is_opt = true
+                }
+            } else if ep[left_id].kind == EXPR_CALL || ep[left_id].kind == EXPR_METHOD_CALL {
+                let cn = ep[left_id].str_val.as_ptr() as str
+                if str_eq(cn, "Some") || str_eq(cn, "None") || str_eq(cn, "Ok") || str_eq(cn, "Err") || str_eq(cn, "get") || str_eq(cn, "pop") {
+                    is_opt = true
+                }
+            } else if ep[left_id].kind == EXPR_FIELD_ACCESS && str_eq(ep[left_id].field_name.as_ptr() as str, "None") {
+                is_opt = true
+            }
+
+            let slot = self.alloc_ssa()
+            self.ir.push_str("  %")
+            self.ir.push_str(int_to_str(slot).as_ptr() as str)
+            if is_res_ptr {
+                self.ir.push_str(" = alloca ptr, align 8\n")
+            } else if is_res_flt {
+                self.ir.push_str(" = alloca double, align 8\n")
+            } else {
+                self.ir.push_str(" = alloca i64, align 8\n")
+            }
+
+            var l_reg = self.emit_expr(left_id)
+            if !self.is_expr_ptr(left_id) {
+                let cvt = self.alloc_ssa()
+                self.ir.push_str("  %")
+                self.ir.push_str(int_to_str(cvt).as_ptr() as str)
+                self.ir.push_str(" = inttoptr i64 %")
+                self.ir.push_str(int_to_str(l_reg).as_ptr() as str)
+                self.ir.push_str(" to ptr\n")
+                l_reg = cvt
+            }
+
+            let lbl_some = self.alloc_label()
+            let lbl_none = self.alloc_label()
+            let lbl_end = self.alloc_label()
+            var cond_i1 = 0
+            if is_opt {
+                let chk = self.alloc_ssa()
+                cond_i1 = self.alloc_ssa()
+                self.ir.push_str("  %")
+                self.ir.push_str(int_to_str(chk).as_ptr() as str)
+                self.ir.push_str(" = call i64 @__rad_is_some(ptr %")
+                self.ir.push_str(int_to_str(l_reg).as_ptr() as str)
+                self.ir.push_str(")\n  %")
+                self.ir.push_str(int_to_str(cond_i1).as_ptr() as str)
+                self.ir.push_str(" = icmp ne i64 %")
+                self.ir.push_str(int_to_str(chk).as_ptr() as str)
+                self.ir.push_str(", 0\n")
+            } else {
+                cond_i1 = self.alloc_ssa()
+                self.ir.push_str("  %")
+                self.ir.push_str(int_to_str(cond_i1).as_ptr() as str)
+                self.ir.push_str(" = icmp ne ptr %")
+                self.ir.push_str(int_to_str(l_reg).as_ptr() as str)
+                self.ir.push_str(", null\n")
+            }
+            self.ir.push_str("  br i1 %")
+            self.ir.push_str(int_to_str(cond_i1).as_ptr() as str)
+            self.ir.push_str(", label %qq.some.")
+            self.ir.push_str(int_to_str(lbl_some).as_ptr() as str)
+            self.ir.push_str(", label %qq.none.")
+            self.ir.push_str(int_to_str(lbl_none).as_ptr() as str)
+            self.ir.push_str("\nqq.some.")
+            self.ir.push_str(int_to_str(lbl_some).as_ptr() as str)
+            self.ir.push_str(":\n")
+
+            if is_opt {
+                let raw_v = self.alloc_ssa()
+                self.ir.push_str("  %")
+                self.ir.push_str(int_to_str(raw_v).as_ptr() as str)
+                self.ir.push_str(" = call i64 @__rad_get_val(ptr %")
+                self.ir.push_str(int_to_str(l_reg).as_ptr() as str)
+                self.ir.push_str(")\n")
+                if is_res_ptr {
+                    let pv = self.alloc_ssa()
+                    self.ir.push_str("  %")
+                    self.ir.push_str(int_to_str(pv).as_ptr() as str)
+                    self.ir.push_str(" = inttoptr i64 %")
+                    self.ir.push_str(int_to_str(raw_v).as_ptr() as str)
+                    self.ir.push_str(" to ptr\n  store ptr %")
+                    self.ir.push_str(int_to_str(pv).as_ptr() as str)
+                } else if is_res_flt {
+                    let fv = self.alloc_ssa()
+                    self.ir.push_str("  %")
+                    self.ir.push_str(int_to_str(fv).as_ptr() as str)
+                    self.ir.push_str(" = bitcast i64 %")
+                    self.ir.push_str(int_to_str(raw_v).as_ptr() as str)
+                    self.ir.push_str(" to double\n  store double %")
+                    self.ir.push_str(int_to_str(fv).as_ptr() as str)
+                } else {
+                    self.ir.push_str("  store i64 %")
+                    self.ir.push_str(int_to_str(raw_v).as_ptr() as str)
+                }
+            } else {
+                if is_res_ptr {
+                    self.ir.push_str("  store ptr %")
+                    self.ir.push_str(int_to_str(l_reg).as_ptr() as str)
+                } else {
+                    let iv = self.alloc_ssa()
+                    self.ir.push_str("  %")
+                    self.ir.push_str(int_to_str(iv).as_ptr() as str)
+                    self.ir.push_str(" = ptrtoint ptr %")
+                    self.ir.push_str(int_to_str(l_reg).as_ptr() as str)
+                    self.ir.push_str(" to i64\n  store i64 %")
+                    self.ir.push_str(int_to_str(iv).as_ptr() as str)
+                }
+            }
+            self.ir.push_str(", ptr %")
+            self.ir.push_str(int_to_str(slot).as_ptr() as str)
+            self.ir.push_str(", align 8\n  br label %qq.end.")
+            self.ir.push_str(int_to_str(lbl_end).as_ptr() as str)
+            self.ir.push_str("\nqq.none.")
+            self.ir.push_str(int_to_str(lbl_none).as_ptr() as str)
+            self.ir.push_str(":\n")
+
+            var r_reg = self.emit_expr(right_id)
+            if is_res_ptr {
+                self.ir.push_str("  store ptr %")
+                self.ir.push_str(int_to_str(r_reg).as_ptr() as str)
+            } else if is_res_flt {
+                if self.is_expr_f32(right_id) {
+                    let fv = self.alloc_ssa()
+                    self.ir.push_str("  %")
+                    self.ir.push_str(int_to_str(fv).as_ptr() as str)
+                    self.ir.push_str(" = fpext float %")
+                    self.ir.push_str(int_to_str(r_reg).as_ptr() as str)
+                    self.ir.push_str(" to double\n")
+                    r_reg = fv
+                }
+                self.ir.push_str("  store double %")
+                self.ir.push_str(int_to_str(r_reg).as_ptr() as str)
+            } else {
+                self.ir.push_str("  store i64 %")
+                self.ir.push_str(int_to_str(r_reg).as_ptr() as str)
+            }
+            self.ir.push_str(", ptr %")
+            self.ir.push_str(int_to_str(slot).as_ptr() as str)
+            self.ir.push_str(", align 8\n  br label %qq.end.")
+            self.ir.push_str(int_to_str(lbl_end).as_ptr() as str)
+            self.ir.push_str("\nqq.end.")
+            self.ir.push_str(int_to_str(lbl_end).as_ptr() as str)
+            self.ir.push_str(":\n")
+
+            let res = self.alloc_ssa()
+            self.ir.push_str("  %")
+            self.ir.push_str(int_to_str(res).as_ptr() as str)
+            if is_res_ptr {
+                self.ir.push_str(" = load ptr, ptr %")
+            } else if is_res_flt {
+                self.ir.push_str(" = load double, ptr %")
+            } else {
+                self.ir.push_str(" = load i64, ptr %")
+            }
+            self.ir.push_str(int_to_str(slot).as_ptr() as str)
+            self.ir.push_str(", align 8\n")
+            return res
+        }
+
         if bin_op == TOK_ANDAND || bin_op == TOK_OROR {
             let slot = self.alloc_ssa()
             self.ir.push_str("  %")

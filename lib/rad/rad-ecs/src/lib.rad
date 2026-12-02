@@ -1,0 +1,150 @@
+// ==============================================================================
+// rad-ecs — Generational Entity-Component-System (SparseSet + Events)
+// ==============================================================================
+
+pub struct Entity {
+    pub id: usize,
+    pub gen: u32,
+}
+
+impl Entity {
+    pub fn eq(self, other: Entity) -> bool {
+        return self.id == other.id && self.gen == other.gen
+    }
+}
+
+pub struct SparseSetF64 {
+    pub sparse: Vec<i64>,
+    pub dense_entities: Vec<usize>,
+    pub dense_values: Vec<f64>,
+}
+
+impl SparseSetF64 {
+    pub fn new() -> SparseSetF64 {
+        return SparseSetF64 {
+            sparse: Vec.new(),
+            dense_entities: Vec.new(),
+            dense_values: Vec.new(),
+        }
+    }
+
+    fn ensure_capacity(var self, eid: usize) {
+        while self.sparse.len <= eid {
+            self.sparse.push(-1i64)
+        }
+    }
+
+    pub fn insert(var self, ent: Entity, val: f64) {
+        self.ensure_capacity(ent.id)
+        let cur = self.sparse.ptr[ent.id]
+        if cur >= 0i64 {
+            let di = cur as usize
+            if di < self.dense_entities.len && self.dense_entities.ptr[di] == ent.id {
+                self.dense_values.ptr[di] = val
+                return
+            }
+        }
+        let d_idx = self.dense_entities.len
+        self.dense_entities.push(ent.id)
+        self.dense_values.push(val)
+        self.sparse.ptr[ent.id] = d_idx as i64
+    }
+
+    pub fn has(self, ent: Entity) -> bool {
+        if ent.id >= self.sparse.len { return false }
+        let di = self.sparse.ptr[ent.id]
+        if di < 0i64 || (di as usize) >= self.dense_entities.len { return false }
+        return self.dense_entities.ptr[di as usize] == ent.id
+    }
+
+    pub fn get(self, ent: Entity) -> Option<f64> {
+        if !self.has(ent) { return Option::None }
+        let di = self.sparse.ptr[ent.id] as usize
+        return Option::Some(self.dense_values.ptr[di])
+    }
+
+    pub fn get_raw(self, ent_id: usize) -> f64 {
+        let di = self.sparse.ptr[ent_id] as usize
+        return self.dense_values.ptr[di]
+    }
+
+    pub fn set_raw(var self, ent_id: usize, val: f64) {
+        let di = self.sparse.ptr[ent_id] as usize
+        self.dense_values.ptr[di] = val
+    }
+
+    pub fn remove(var self, ent: Entity) {
+        if !self.has(ent) { return }
+        let di = self.sparse.ptr[ent.id] as usize
+        let last = self.dense_entities.len - 1usize
+        if di != last {
+            let moved_id = self.dense_entities.ptr[last]
+            self.dense_entities.ptr[di] = moved_id
+            self.dense_values.ptr[di] = self.dense_values.ptr[last]
+            self.sparse.ptr[moved_id] = di as i64
+        }
+        let _e = self.dense_entities.pop()
+        let _v = self.dense_values.pop()
+        self.sparse.ptr[ent.id] = -1i64
+    }
+
+    pub fn len(self) -> usize {
+        return self.dense_entities.len
+    }
+}
+
+pub struct World {
+    pub generations: Vec<u32>,
+    pub alive: Vec<bool>,
+    pub free_ids: Vec<usize>,
+    pub alive_count: usize,
+    pub events: Vec<i64>,
+}
+
+impl World {
+    pub fn new() -> World {
+        return World {
+            generations: Vec.new(),
+            alive: Vec.new(),
+            free_ids: Vec.new(),
+            alive_count: 0usize,
+            events: Vec.new(),
+        }
+    }
+
+    pub fn spawn(var self) -> Entity {
+        self.alive_count += 1usize
+        if let Option::Some(reused_id) = self.free_ids.pop() {
+            self.alive.ptr[reused_id] = true
+            return Entity { id: reused_id, gen: self.generations.ptr[reused_id] }
+        }
+        let nid = self.generations.len
+        self.generations.push(0u32)
+        self.alive.push(true)
+        return Entity { id: nid, gen: 0u32 }
+    }
+
+    pub fn is_alive(self, ent: Entity) -> bool {
+        if ent.id >= self.generations.len { return false }
+        return self.alive.ptr[ent.id] && self.generations.ptr[ent.id] == ent.gen
+    }
+
+    pub fn despawn(var self, ent: Entity) -> bool {
+        if !self.is_alive(ent) { return false }
+        self.alive.ptr[ent.id] = false
+        self.generations.ptr[ent.id] += 1u32
+        self.free_ids.push(ent.id)
+        self.alive_count -= 1usize
+        return true
+    }
+
+    pub fn push_event(var self, ev: i64) {
+        self.events.push(ev)
+    }
+
+    pub fn drain_events(var self) -> Vec<i64> {
+        let copy = self.events
+        self.events = Vec.new()
+        return copy
+    }
+}

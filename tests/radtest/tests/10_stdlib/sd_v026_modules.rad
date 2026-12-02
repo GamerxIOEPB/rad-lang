@@ -1,0 +1,79 @@
+import std/lib;
+
+fn main() -> i32 {
+    // 1. std/uuid
+    let u4 = Uuid::v4()
+    let u4_str = u4.to_string()
+    let u4_parsed = Uuid::parse(u4_str.as_ptr() as str)
+    var uuid_ok = u4.version() == 4u8 && u4_str.len() == 36usize
+    if let Option::Some(pu) = u4_parsed {
+        if !pu.eq(u4) { uuid_ok = false }
+    } else {
+        uuid_ok = false
+    }
+    let u7 = Uuid::v7(1700000000000u64)
+    if u7.version() != 7u8 { uuid_ok = false }
+    println(f"uuid={uuid_ok}")
+
+    // 2. std/semver
+    let v_opt = Version::parse("v0.2.6-rc.1")
+    let v_rel = Version::new(0u64, 2u64, 6u64)
+    var sv_ok = v_rel.satisfies("^0.2.5, <0.3.0") && !v_rel.satisfies(">=0.3.0")
+    if let Option::Some(v_pre) = v_opt {
+        if v_pre.compare(v_rel) >= 0 { sv_ok = false }
+    } else {
+        sv_ok = false
+    }
+    println(f"semver={sv_ok}")
+
+    // 3. std/tar
+    var tw = TarWriter::new()
+    var payload: Vec<u8> = Vec.new()
+    payload.push(114u8) // r
+    payload.push(97u8)  // a
+    payload.push(100u8) // d
+    tw.add_file("hello.txt", payload)
+    let archive = tw.finish()
+    let entries = TarReader::parse(archive)
+    let tar_ok = entries.len == 1usize && entries.ptr[0].mode == 0o644u64 && entries.ptr[0].data.len == 3usize
+    println(f"tar={tar_ok}:{entries.ptr[0].name.as_ptr() as str}")
+
+    // 4. std/metrics
+    var reg = MetricsRegistry::new()
+    var c = MetricCounter::new("rad_requests_total", "Total requests")
+    c.inc()
+    c.add(4u64)
+    reg.add_counter(c)
+    var g = MetricGauge::new("rad_active_jobs")
+    g.set(3.0)
+    g.inc()
+    reg.add_gauge(g)
+    let prom = reg.export_prometheus()
+    println(f"metrics_len_ok={prom.len() > 20usize} c={c.get()}")
+
+    // 5. std/dotenv
+    let env_src = r#"
+# Database config
+export DB_HOST = "127.0.0.1"
+DB_PORT=5432 # inline comment
+APP_MODE='prod'
+"#
+    let env = DotEnv::parse(env_src)
+    let host = env.get("DB_HOST") ?? String.from_str("missing")
+    let miss = env.get_or("NO_SUCH_KEY", "default_v")
+    println(f"dotenv={env.len()}:{host.as_ptr() as str}:{miss.as_ptr() as str}")
+
+    // 6. std/bitset & BloomFilter
+    var bs = BitSet::new(128usize)
+    bs.set(3usize)
+    bs.set(67usize)
+    bs.set(100usize)
+    bs.clear(67usize)
+    var bf = BloomFilter::new()
+    bf.add("rad-0.2.6")
+    bf.add("llvm-lld")
+    let bs_ok = bs.test(3usize) && !bs.test(67usize) && bs.count_ones() == 2usize
+    let bf_ok = bf.might_contain("rad-0.2.6") && !bf.might_contain("totally-absent-key-xyz")
+    println(f"bitset={bs_ok} bloom={bf_ok}")
+    return 0
+}

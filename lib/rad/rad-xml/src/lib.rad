@@ -1,0 +1,500 @@
+// ==============================================================================
+// rad-xml — Pure-Rad XML/HTML5 Tokenizer, DOM Tree, Entity Codec & Selector Engine
+// ==============================================================================
+
+fn xml_str_len(s: str) -> usize {
+    let p = s as *raw u8
+    var n: usize = 0usize
+    while p[n] != 0u8 { n += 1usize }
+    return n
+}
+
+fn xml_str_eq(a: str, b: str) -> bool {
+    let pa = a as *raw u8
+    let pb = b as *raw u8
+    var i: usize = 0usize
+    while pa[i] != 0u8 && pb[i] != 0u8 {
+        if pa[i] != pb[i] { return false }
+        i += 1usize
+    }
+    return pa[i] == pb[i]
+}
+
+fn xml_is_ws(ch: u8) -> bool {
+    return ch == 32u8 || ch == 9u8 || ch == 10u8 || ch == 13u8
+}
+
+fn xml_is_name_char(ch: u8) -> bool {
+    let az = (ch >= 97u8 && ch <= 122u8) || (ch >= 65u8 && ch <= 90u8)
+    let dg = ch >= 48u8 && ch <= 57u8
+    return az || dg || ch == 95u8 || ch == 45u8 || ch == 58u8 || ch == 46u8
+}
+
+fn xml_hex_val(ch: u8) -> i64 {
+    if ch >= 48u8 && ch <= 57u8 { return (ch - 48u8) as i64 }
+    if ch >= 97u8 && ch <= 102u8 { return (ch - 87u8) as i64 }
+    if ch >= 65u8 && ch <= 70u8 { return (ch - 55u8) as i64 }
+    return -1i64
+}
+
+pub fn xml_decode_entities(s: str) -> String {
+    let p = s as *raw u8
+    let n = xml_str_len(s)
+    var out = String.new()
+    var i: usize = 0usize
+    while i < n {
+        if p[i] == 38u8 { // '&'
+            var semi: usize = i + 1usize
+            while semi < n && semi - i <= 12usize && p[semi] != 59u8 {
+                semi += 1usize
+            }
+            if semi < n && p[semi] == 59u8 {
+                let len = semi - (i + 1usize)
+                let start = i + 1usize
+                if len == 3usize && p[start] == 97u8 && p[start + 1usize] == 109u8 && p[start + 2usize] == 112u8 {
+                    out.push_byte(38u8); i = semi + 1usize; continue
+                } else if len == 2usize && p[start] == 108u8 && p[start + 1usize] == 116u8 {
+                    out.push_byte(60u8); i = semi + 1usize; continue
+                } else if len == 2usize && p[start] == 103u8 && p[start + 1usize] == 116u8 {
+                    out.push_byte(62u8); i = semi + 1usize; continue
+                } else if len == 4usize && p[start] == 113u8 && p[start + 1usize] == 117u8 && p[start + 2usize] == 111u8 && p[start + 3usize] == 116u8 {
+                    out.push_byte(34u8); i = semi + 1usize; continue
+                } else if len == 4usize && p[start] == 97u8 && p[start + 1usize] == 112u8 && p[start + 2usize] == 111u8 && p[start + 3usize] == 115u8 {
+                    out.push_byte(39u8); i = semi + 1usize; continue
+                } else if len >= 2usize && p[start] == 35u8 {
+                    var code: i64 = 0i64
+                    var ok = true
+                    if len >= 3usize && (p[start + 1usize] == 120u8 || p[start + 1usize] == 88u8) {
+                        var hi = start + 2usize
+                        while hi < semi {
+                            let d = xml_hex_val(p[hi])
+                            if d < 0i64 { ok = false; break }
+                            code = code * 16i64 + d
+                            hi += 1usize
+                        }
+                    } else {
+                        var di = start + 1usize
+                        while di < semi {
+                            if p[di] < 48u8 || p[di] > 57u8 { ok = false; break }
+                            code = code * 10i64 + ((p[di] - 48u8) as i64)
+                            di += 1usize
+                        }
+                    }
+                    if ok && code > 0i64 && code < 128i64 {
+                        out.push_byte(code as u8)
+                        i = semi + 1usize
+                        continue
+                    }
+                }
+            }
+        }
+        out.push_byte(p[i])
+        i += 1usize
+    }
+    return out
+}
+
+pub fn xml_escape(s: str) -> String {
+    let p = s as *raw u8
+    let n = xml_str_len(s)
+    var out = String.new()
+    for i in 0usize..n {
+        let ch = p[i]
+        if ch == 38u8 { out.push_str("&amp;") }
+        else if ch == 60u8 { out.push_str("&lt;") }
+        else if ch == 62u8 { out.push_str("&gt;") }
+        else if ch == 34u8 { out.push_str("&quot;") }
+        else if ch == 39u8 { out.push_str("&apos;") }
+        else { out.push_byte(ch) }
+    }
+    return out
+}
+
+pub struct XmlNode {
+    pub id: usize,
+    pub tag: String,
+    pub text: String,
+    pub is_text: bool,
+    pub parent: usize,
+    pub attr_keys: Vec<String>,
+    pub attr_vals: Vec<String>,
+    pub children: Vec<usize>,
+}
+
+pub struct XmlDocument {
+    pub nodes: Vec<XmlNode>,
+    pub root_id: usize,
+}
+
+fn xml_contains_token(haystack: str, needle: str) -> bool {
+    let hp = haystack as *raw u8
+    let hl = xml_str_len(haystack)
+    let nl = xml_str_len(needle)
+    if nl == 0usize { return false }
+    var i: usize = 0usize
+    while i < hl {
+        while i < hl && xml_is_ws(hp[i]) { i += 1usize }
+        let start = i
+        while i < hl && !xml_is_ws(hp[i]) { i += 1usize }
+        if i - start == nl {
+            let np = needle as *raw u8
+            var match_ok = true
+            for k in 0usize..nl {
+                if hp[start + k] != np[k] { match_ok = false; break }
+            }
+            if match_ok { return true }
+        }
+    }
+    return false
+}
+
+fn xml_is_void_html_tag(tag: str) -> bool {
+    return xml_str_eq(tag, "br") || xml_str_eq(tag, "hr") || xml_str_eq(tag, "img") ||
+           xml_str_eq(tag, "input") || xml_str_eq(tag, "meta") || xml_str_eq(tag, "link")
+}
+
+impl XmlDocument {
+    pub fn parse(input: str) -> Result<XmlDocument, String> {
+        var doc = XmlDocument { nodes: Vec.new(), root_id: 0usize }
+        doc.nodes.push(XmlNode {
+            id: 0usize,
+            tag: String.from_str("#document"),
+            text: String.new(),
+            is_text: false,
+            parent: 0usize,
+            attr_keys: Vec.new(),
+            attr_vals: Vec.new(),
+            children: Vec.new(),
+        })
+
+        let p = input as *raw u8
+        let n = xml_str_len(input)
+        var pos: usize = 0usize
+        var cur_parent: usize = 0usize
+        var stack: Vec<usize> = Vec.new()
+        stack.push(0usize)
+
+        while pos < n {
+            if p[pos] == 60u8 { // '<'
+                // Comment <!-- ... -->
+                if pos + 3usize < n && p[pos + 1usize] == 33u8 && p[pos + 2usize] == 45u8 && p[pos + 3usize] == 45u8 {
+                    pos += 4usize
+                    while pos + 2usize < n {
+                        if p[pos] == 45u8 && p[pos + 1usize] == 45u8 && p[pos + 2usize] == 62u8 {
+                            pos += 3usize
+                            break
+                        }
+                        pos += 1usize
+                    }
+                    continue
+                }
+                // Processing instruction <?...?> or DOCTYPE <!...>
+                if pos + 1usize < n && (p[pos + 1usize] == 63u8 || p[pos + 1usize] == 33u8) {
+                    // Check CDATA <![CDATA[ ... ]]>
+                    if pos + 8usize < n && p[pos + 1usize] == 33u8 && p[pos + 2usize] == 91u8 && p[pos + 3usize] == 67u8 {
+                        pos += 9usize
+                        var cdata = String.new()
+                        while pos + 2usize < n {
+                            if p[pos] == 93u8 && p[pos + 1usize] == 93u8 && p[pos + 2usize] == 62u8 {
+                                pos += 3usize
+                                break
+                            }
+                            cdata.push_byte(p[pos])
+                            pos += 1usize
+                        }
+                        let tid = doc.nodes.len
+                        doc.nodes.push(XmlNode {
+                            id: tid, tag: String.from_str("#text"), text: cdata, is_text: true,
+                            parent: cur_parent, attr_keys: Vec.new(), attr_vals: Vec.new(), children: Vec.new(),
+                        })
+                        doc.nodes.ptr[cur_parent].children.push(tid)
+                        continue
+                    }
+                    while pos < n && p[pos] != 62u8 { pos += 1usize }
+                    if pos < n { pos += 1usize }
+                    continue
+                }
+                // Closing tag </name>
+                if pos + 1usize < n && p[pos + 1usize] == 47u8 {
+                    pos += 2usize
+                    while pos < n && xml_is_ws(p[pos]) { pos += 1usize }
+                    var ctag = String.new()
+                    while pos < n && xml_is_name_char(p[pos]) {
+                        ctag.push_byte(p[pos])
+                        pos += 1usize
+                    }
+                    while pos < n && p[pos] != 62u8 { pos += 1usize }
+                    if pos < n { pos += 1usize }
+                    // Pop matching tag or nearest
+                    if stack.len > 1usize {
+                        let top = stack.ptr[stack.len - 1usize]
+                        if !xml_str_eq(doc.nodes.ptr[top].tag.as_ptr() as str, ctag.as_ptr() as str) {
+                            return Result::Err(String.from_str("mismatched XML closing tag"))
+                        }
+                        let _p = stack.pop()
+                        cur_parent = stack.ptr[stack.len - 1usize]
+                    }
+                    continue
+                }
+                // Opening tag <name attrs...> or <name .../>
+                pos += 1usize
+                while pos < n && xml_is_ws(p[pos]) { pos += 1usize }
+                var tag = String.new()
+                while pos < n && xml_is_name_char(p[pos]) {
+                    tag.push_byte(p[pos])
+                    pos += 1usize
+                }
+                if tag.len() == 0usize {
+                    return Result::Err(String.from_str("expected XML tag name"))
+                }
+                var ak: Vec<String> = Vec.new()
+                var av: Vec<String> = Vec.new()
+                var self_closing = false
+                while pos < n {
+                    while pos < n && xml_is_ws(p[pos]) { pos += 1usize }
+                    if pos < n && p[pos] == 47u8 { // '/'
+                        self_closing = true
+                        pos += 1usize
+                        while pos < n && p[pos] != 62u8 { pos += 1usize }
+                        if pos < n { pos += 1usize }
+                        break
+                    }
+                    if pos < n && p[pos] == 62u8 {
+                        pos += 1usize
+                        break
+                    }
+                    var kname = String.new()
+                    while pos < n && xml_is_name_char(p[pos]) {
+                        kname.push_byte(p[pos])
+                        pos += 1usize
+                    }
+                    if kname.len() == 0usize {
+                        pos += 1usize
+                        continue
+                    }
+                    while pos < n && xml_is_ws(p[pos]) { pos += 1usize }
+                    var kval = String.new()
+                    if pos < n && p[pos] == 61u8 {
+                        pos += 1usize
+                        while pos < n && xml_is_ws(p[pos]) { pos += 1usize }
+                        if pos < n && (p[pos] == 34u8 || p[pos] == 39u8) {
+                            let q = p[pos]
+                            pos += 1usize
+                            var raw_v = String.new()
+                            while pos < n && p[pos] != q {
+                                raw_v.push_byte(p[pos])
+                                pos += 1usize
+                            }
+                            if pos < n { pos += 1usize }
+                            kval = xml_decode_entities(raw_v.as_ptr() as str)
+                        } else {
+                            while pos < n && !xml_is_ws(p[pos]) && p[pos] != 62u8 && p[pos] != 47u8 {
+                                kval.push_byte(p[pos])
+                                pos += 1usize
+                            }
+                        }
+                    }
+                    ak.push(kname)
+                    av.push(kval)
+                }
+
+                let nid = doc.nodes.len
+                doc.nodes.push(XmlNode {
+                    id: nid,
+                    tag: tag,
+                    text: String.new(),
+                    is_text: false,
+                    parent: cur_parent,
+                    attr_keys: ak,
+                    attr_vals: av,
+                    children: Vec.new(),
+                })
+                doc.nodes.ptr[cur_parent].children.push(nid)
+                if doc.root_id == 0usize && cur_parent == 0usize {
+                    doc.root_id = nid
+                }
+                if !self_closing && !xml_is_void_html_tag(doc.nodes.ptr[nid].tag.as_ptr() as str) {
+                    stack.push(nid)
+                    cur_parent = nid
+                }
+            } else {
+                var raw_txt = String.new()
+                var has_non_ws = false
+                while pos < n && p[pos] != 60u8 {
+                    if !xml_is_ws(p[pos]) { has_non_ws = true }
+                    raw_txt.push_byte(p[pos])
+                    pos += 1usize
+                }
+                if has_non_ws {
+                    let dec = xml_decode_entities(raw_txt.as_ptr() as str)
+                    let tid = doc.nodes.len
+                    doc.nodes.push(XmlNode {
+                        id: tid, tag: String.from_str("#text"), text: dec, is_text: true,
+                        parent: cur_parent, attr_keys: Vec.new(), attr_vals: Vec.new(), children: Vec.new(),
+                    })
+                    doc.nodes.ptr[cur_parent].children.push(tid)
+                }
+            }
+        }
+        return Result::Ok(doc)
+    }
+
+    pub fn get_attr(self, node_id: usize, key: str) -> Option<String> {
+        if node_id >= self.nodes.len { return Option::None }
+        let nd = self.nodes.ptr[node_id]
+        for i in 0usize..nd.attr_keys.len {
+            if xml_str_eq(nd.attr_keys.ptr[i].as_ptr() as str, key) {
+                return Option::Some(String.from_str(nd.attr_vals.ptr[i].as_ptr() as str))
+            }
+        }
+        return Option::None
+    }
+
+    pub fn text_content(self, node_id: usize) -> String {
+        var out = String.new()
+        if node_id >= self.nodes.len { return out }
+        let nd = self.nodes.ptr[node_id]
+        if nd.is_text {
+            out.push_str(nd.text.as_ptr() as str)
+            return out
+        }
+        for i in 0usize..nd.children.len {
+            let sub = self.text_content(nd.children.ptr[i])
+            out.push_str(sub.as_ptr() as str)
+        }
+        return out
+    }
+
+    fn match_simple_selector(self, node_id: usize, sel: str) -> bool {
+        if node_id == 0usize || node_id >= self.nodes.len { return false }
+        let nd = self.nodes.ptr[node_id]
+        if nd.is_text { return false }
+        let sp = sel as *raw u8
+        let sl = xml_str_len(sel)
+        if sl == 0usize { return false }
+
+        // Parse optional tag, #id, .class
+        var pos: usize = 0usize
+        var tag_part = String.new()
+        while pos < sl && sp[pos] != 35u8 && sp[pos] != 46u8 {
+            tag_part.push_byte(sp[pos])
+            pos += 1usize
+        }
+        if tag_part.len() > 0usize && !xml_str_eq(tag_part.as_ptr() as str, "*") {
+            if !xml_str_eq(nd.tag.as_ptr() as str, tag_part.as_ptr() as str) {
+                return false
+            }
+        }
+        while pos < sl {
+            let sig = sp[pos]
+            pos += 1usize
+            var tok = String.new()
+            while pos < sl && sp[pos] != 35u8 && sp[pos] != 46u8 {
+                tok.push_byte(sp[pos])
+                pos += 1usize
+            }
+            if sig == 35u8 { // '#' id
+                let id_opt = self.get_attr(node_id, "id")
+                if let Option::Some(idv) = id_opt {
+                    if !xml_str_eq(idv.as_ptr() as str, tok.as_ptr() as str) { return false }
+                } else {
+                    return false
+                }
+            } else if sig == 46u8 { // '.' class
+                let cls_opt = self.get_attr(node_id, "class")
+                if let Option::Some(clsv) = cls_opt {
+                    if !xml_contains_token(clsv.as_ptr() as str, tok.as_ptr() as str) { return false }
+                } else {
+                    return false
+                }
+            }
+        }
+        return true
+    }
+
+    pub fn query_all(self, selector: str) -> Vec<usize> {
+        // Split space-separated descendant chain: "div.card span.title"
+        var parts: Vec<String> = Vec.new()
+        let sp = selector as *raw u8
+        let sl = xml_str_len(selector)
+        var i: usize = 0usize
+        while i < sl {
+            while i < sl && xml_is_ws(sp[i]) { i += 1usize }
+            var tok = String.new()
+            while i < sl && !xml_is_ws(sp[i]) {
+                tok.push_byte(sp[i])
+                i += 1usize
+            }
+            if tok.len() > 0usize { parts.push(tok) }
+        }
+
+        var hits: Vec<usize> = Vec.new()
+        if parts.len == 0usize { return hits }
+        let last_sel = parts.ptr[parts.len - 1usize].as_ptr() as str
+
+        for nid in 1usize..self.nodes.len {
+            if !self.match_simple_selector(nid, last_sel) { continue }
+            var ok = true
+            var cur = nid
+            var pi = parts.len - 1usize
+            while pi > 0usize {
+                pi -= 1usize
+                let anc_sel = parts.ptr[pi].as_ptr() as str
+                var found_anc = false
+                cur = self.nodes.ptr[cur].parent
+                while cur > 0usize {
+                    if self.match_simple_selector(cur, anc_sel) {
+                        found_anc = true
+                        break
+                    }
+                    cur = self.nodes.ptr[cur].parent
+                }
+                if !found_anc { ok = false; break }
+            }
+            if ok { hits.push(nid) }
+        }
+        return hits
+    }
+
+    fn write_xml_node(self, node_id: usize, var out: String) {
+        let nd = self.nodes.ptr[node_id]
+        if nd.is_text {
+            let esc = xml_escape(nd.text.as_ptr() as str)
+            out.push_str(esc.as_ptr() as str)
+            return
+        }
+        if node_id == 0usize {
+            for i in 0usize..nd.children.len {
+                self.write_xml_node(nd.children.ptr[i], out)
+            }
+            return
+        }
+        out.push_byte(60u8)
+        out.push_str(nd.tag.as_ptr() as str)
+        for ai in 0usize..nd.attr_keys.len {
+            out.push_byte(32u8)
+            out.push_str(nd.attr_keys.ptr[ai].as_ptr() as str)
+            out.push_str("=\"")
+            let ev = xml_escape(nd.attr_vals.ptr[ai].as_ptr() as str)
+            out.push_str(ev.as_ptr() as str)
+            out.push_byte(34u8)
+        }
+        if nd.children.len == 0usize {
+            out.push_str("/>")
+            return
+        }
+        out.push_byte(62u8)
+        for ci in 0usize..nd.children.len {
+            self.write_xml_node(nd.children.ptr[ci], out)
+        }
+        out.push_str("</")
+        out.push_str(nd.tag.as_ptr() as str)
+        out.push_byte(62u8)
+    }
+
+    pub fn to_xml(self) -> String {
+        let out = String.new()
+        self.write_xml_node(0usize, out)
+        return out
+    }
+}

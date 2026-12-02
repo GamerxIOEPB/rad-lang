@@ -1,0 +1,298 @@
+// ==============================================================================
+// rad-graph — Pure-Rad Graph Algorithms & Network Analysis
+// ==============================================================================
+
+pub struct GraphEdge {
+    pub from: usize,
+    pub to: usize,
+    pub weight: f64,
+}
+
+pub struct PathResult {
+    pub dist: f64,
+    pub path: Vec<usize>,
+}
+
+pub struct MstResult {
+    pub total_weight: f64,
+    pub edges: Vec<GraphEdge>,
+}
+
+pub struct DisjointSet {
+    parent: Vec<usize>,
+    rank: Vec<usize>,
+}
+
+impl DisjointSet {
+    pub fn new(n: usize) -> DisjointSet {
+        var p: Vec<usize> = Vec.new()
+        var r: Vec<usize> = Vec.new()
+        for i in 0usize..n {
+            p.push(i)
+            r.push(0usize)
+        }
+        return DisjointSet { parent: p, rank: r }
+    }
+
+    pub fn find(var self, x_in: usize) -> usize {
+        var x = x_in
+        while self.parent.ptr[x] != x {
+            self.parent.ptr[x] = self.parent.ptr[self.parent.ptr[x]]
+            x = self.parent.ptr[x]
+        }
+        return x
+    }
+
+    pub fn union(var self, a: usize, b: usize) -> bool {
+        let ra = self.find(a)
+        let rb = self.find(b)
+        if ra == rb { return false }
+        if self.rank.ptr[ra] < self.rank.ptr[rb] {
+            self.parent.ptr[ra] = rb
+        } else if self.rank.ptr[ra] > self.rank.ptr[rb] {
+            self.parent.ptr[rb] = ra
+        } else {
+            self.parent.ptr[rb] = ra
+            self.rank.ptr[ra] += 1usize
+        }
+        return true
+    }
+}
+
+struct AdjList {
+    edges: Vec<GraphEdge>,
+}
+
+pub struct Graph {
+    pub node_count: usize,
+    pub directed: bool,
+    adj: Vec<AdjList>,
+    all_edges: Vec<GraphEdge>,
+}
+
+impl Graph {
+    pub fn new(node_count: usize, directed: bool = true) -> Graph {
+        var adj: Vec<AdjList> = Vec.new()
+        for _i in 0usize..node_count {
+            adj.push(AdjList { edges: Vec.new() })
+        }
+        return Graph {
+            node_count: node_count,
+            directed: directed,
+            adj: adj,
+            all_edges: Vec.new(),
+        }
+    }
+
+    pub fn add_edge(var self, u: usize, v: usize, weight: f64 = 1.0) {
+        if u >= self.node_count || v >= self.node_count { return }
+        let e1 = GraphEdge { from: u, to: v, weight: weight }
+        self.adj.ptr[u].edges.push(e1)
+        self.all_edges.push(e1)
+        if !self.directed && u != v {
+            self.adj.ptr[v].edges.push(GraphEdge { from: v, to: u, weight: weight })
+        }
+    }
+
+    pub fn bfs(self, start: usize) -> Vec<usize> {
+        var order: Vec<usize> = Vec.new()
+        if start >= self.node_count { return order }
+        var vis: Vec<bool> = Vec.new()
+        for _i in 0usize..self.node_count { vis.push(false) }
+        var queue: Vec<usize> = Vec.new()
+        vis.ptr[start] = true
+        queue.push(start)
+        var head: usize = 0usize
+        while head < queue.len {
+            let u = queue.ptr[head]
+            head += 1usize
+            order.push(u)
+            let elist = self.adj.ptr[u].edges
+            for ei in 0usize..elist.len {
+                let v = elist.ptr[ei].to
+                if !vis.ptr[v] {
+                    vis.ptr[v] = true
+                    queue.push(v)
+                }
+            }
+        }
+        return order
+    }
+
+    fn dfs_visit(self, u: usize, var vis: Vec<bool>, var order: Vec<usize>) {
+        vis.ptr[u] = true
+        order.push(u)
+        let elist = self.adj.ptr[u].edges
+        for ei in 0usize..elist.len {
+            let v = elist.ptr[ei].to
+            if !vis.ptr[v] {
+                self.dfs_visit(v, vis, order)
+            }
+        }
+    }
+
+    pub fn dfs(self, start: usize) -> Vec<usize> {
+        let order: Vec<usize> = Vec.new()
+        if start >= self.node_count { return order }
+        var vis: Vec<bool> = Vec.new()
+        for _i in 0usize..self.node_count { vis.push(false) }
+        self.dfs_visit(start, vis, order)
+        return order
+    }
+
+    pub fn shortest_path(self, start: usize, goal: usize) -> Option<PathResult> {
+        if start >= self.node_count || goal >= self.node_count {
+            return Option::None
+        }
+        let inf = 1000000000000000.0
+        var dist: Vec<f64> = Vec.new()
+        var prev: Vec<i64> = Vec.new()
+        var done: Vec<bool> = Vec.new()
+        for _i in 0usize..self.node_count {
+            dist.push(inf)
+            prev.push(-1i64)
+            done.push(false)
+        }
+        dist.ptr[start] = 0.0
+
+        for _step in 0usize..self.node_count {
+            var u: i64 = -1i64
+            var best_d = inf
+            for i in 0usize..self.node_count {
+                if !done.ptr[i] && dist.ptr[i] < best_d {
+                    best_d = dist.ptr[i]
+                    u = i as i64
+                }
+            }
+            if u < 0i64 { break }
+            let uu = u as usize
+            done.ptr[uu] = true
+            if uu == goal { break }
+
+            let elist = self.adj.ptr[uu].edges
+            for ei in 0usize..elist.len {
+                let e = elist.ptr[ei]
+                let nd = dist.ptr[uu] + e.weight
+                if nd < dist.ptr[e.to] {
+                    dist.ptr[e.to] = nd
+                    prev.ptr[e.to] = uu as i64
+                }
+            }
+        }
+
+        if dist.ptr[goal] >= inf * 0.5 {
+            return Option::None
+        }
+
+        var rev: Vec<usize> = Vec.new()
+        var cur = goal as i64
+        while cur >= 0i64 {
+            rev.push(cur as usize)
+            if cur == (start as i64) { break }
+            cur = prev.ptr[cur as usize]
+        }
+        var path: Vec<usize> = Vec.new()
+        var ri = rev.len
+        while ri > 0usize {
+            ri -= 1usize
+            path.push(rev.ptr[ri])
+        }
+        return Option::Some(PathResult { dist: dist.ptr[goal], path: path })
+    }
+
+    pub fn topo_sort(self) -> Option<Vec<usize>> {
+        var indeg: Vec<usize> = Vec.new()
+        for _i in 0usize..self.node_count { indeg.push(0usize) }
+        for u in 0usize..self.node_count {
+            let elist = self.adj.ptr[u].edges
+            for ei in 0usize..elist.len {
+                indeg.ptr[elist.ptr[ei].to] += 1usize
+            }
+        }
+        var q: Vec<usize> = Vec.new()
+        for i in 0usize..self.node_count {
+            if indeg.ptr[i] == 0usize { q.push(i) }
+        }
+        var order: Vec<usize> = Vec.new()
+        var head: usize = 0usize
+        while head < q.len {
+            let u = q.ptr[head]
+            head += 1usize
+            order.push(u)
+            let elist = self.adj.ptr[u].edges
+            for ei in 0usize..elist.len {
+                let v = elist.ptr[ei].to
+                indeg.ptr[v] -= 1usize
+                if indeg.ptr[v] == 0usize { q.push(v) }
+            }
+        }
+        if order.len != self.node_count {
+            return Option::None
+        }
+        return Option::Some(order)
+    }
+
+    pub fn kruskal_mst(self) -> MstResult {
+        var sorted: Vec<GraphEdge> = Vec.new()
+        for i in 0usize..self.all_edges.len {
+            sorted.push(self.all_edges.ptr[i])
+        }
+        for i in 0usize..sorted.len {
+            var best = i
+            for j in (i + 1usize)..sorted.len {
+                if sorted.ptr[j].weight < sorted.ptr[best].weight {
+                    best = j
+                }
+            }
+            if best != i {
+                let tmp = sorted.ptr[i]
+                sorted.ptr[i] = sorted.ptr[best]
+                sorted.ptr[best] = tmp
+            }
+        }
+        var uf = DisjointSet::new(self.node_count)
+        var picked: Vec<GraphEdge> = Vec.new()
+        var total = 0.0
+        for i in 0usize..sorted.len {
+            let e = sorted.ptr[i]
+            if uf.union(e.from, e.to) {
+                picked.push(e)
+                total += e.weight
+            }
+        }
+        return MstResult { total_weight: total, edges: picked }
+    }
+
+    pub fn pagerank(self, damping: f64 = 0.85, iterations: usize = 20usize) -> Vec<f64> {
+        var ranks: Vec<f64> = Vec.new()
+        if self.node_count == 0usize { return ranks }
+        let nf = self.node_count as f64
+        for _i in 0usize..self.node_count { ranks.push(1.0 / nf) }
+
+        var next_r: Vec<f64> = Vec.new()
+        for _i in 0usize..self.node_count { next_r.push(0.0) }
+
+        for _it in 0usize..iterations {
+            let base = (1.0 - damping) / nf
+            for i in 0usize..self.node_count { next_r.ptr[i] = base }
+            var dangling_sum = 0.0
+            for u in 0usize..self.node_count {
+                let deg = self.adj.ptr[u].edges.len
+                if deg == 0usize {
+                    dangling_sum += ranks.ptr[u]
+                } else {
+                    let share = damping * (ranks.ptr[u] / (deg as f64))
+                    let elist = self.adj.ptr[u].edges
+                    for ei in 0usize..elist.len {
+                        next_r.ptr[elist.ptr[ei].to] += share
+                    }
+                }
+            }
+            let d_share = damping * (dangling_sum / nf)
+            for i in 0usize..self.node_count {
+                ranks.ptr[i] = next_r.ptr[i] + d_share
+            }
+        }
+        return ranks
+    }
+}

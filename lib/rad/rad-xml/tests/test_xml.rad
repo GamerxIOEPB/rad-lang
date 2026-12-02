@@ -1,0 +1,64 @@
+import "../src/lib.rad";
+
+fn s_eq(a: str, b: str) -> bool {
+    let pa = a as *raw u8
+    let pb = b as *raw u8
+    var i: usize = 0usize
+    while pa[i] != 0u8 && pb[i] != 0u8 {
+        if pa[i] != pb[i] { return false }
+        i += 1usize
+    }
+    return pa[i] == pb[i]
+}
+
+fn main() -> i32 {
+    println("1. Testing XML parse, entity decoding & attribute lookup...");
+    let xml = r#"<catalog lang="en"><!-- products --><item id="a1" class="book featured"><title>Rad &amp; Systems &#65;</title><price>42</price></item><item id="a2" class="ebook"><title>LLVM &lt;IR&gt;</title></item></catalog>"#
+    let parsed = XmlDocument::parse(xml)
+    let doc = match parsed {
+        Result::Ok(d) => d,
+        Result::Err(_) => {
+            println("FAIL: XmlDocument::parse returned Err")
+            return 1
+        }
+    }
+
+    let items = doc.query_all("catalog item")
+    if items.len != 2usize {
+        println("FAIL: expected 2 items")
+        return 1
+    }
+
+    let featured = doc.query_all("item.featured title")
+    if featured.len != 1usize {
+        println("FAIL: selector 'item.featured title' count != 1")
+        return 1
+    }
+    let title0 = doc.text_content(featured.ptr[0usize])
+    if !s_eq(title0.as_ptr() as str, "Rad & Systems A") {
+        println("FAIL: decoded entity title mismatch")
+        return 1
+    }
+
+    let by_id = doc.query_all("#a2 title")
+    if by_id.len != 1usize || !s_eq(doc.text_content(by_id.ptr[0usize]).as_ptr() as str, "LLVM <IR>") {
+        println("FAIL: '#a2 title' mismatch")
+        return 1
+    }
+
+    println("2. Testing XML roundtrip serialization...");
+    let rt_str = doc.to_xml()
+    let reparsed = XmlDocument::parse(rt_str.as_ptr() as str)
+    if let Result::Ok(doc2) = reparsed {
+        if doc2.query_all("item").len != 2usize {
+            println("FAIL: roundtrip reparse lost item nodes")
+            return 1
+        }
+    } else {
+        println("FAIL: roundtrip XML failed to reparse")
+        return 1
+    }
+
+    println("rad-xml tests PASSED")
+    return 0
+}

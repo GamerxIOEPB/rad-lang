@@ -1,0 +1,45 @@
+import "../src/lib.rad";
+
+fn rx_eq(a: str, b: str) -> bool {
+    let pa = a as *raw u8
+    let pb = b as *raw u8
+    var i: usize = 0usize
+    while pa[i] != 0u8 && pb[i] != 0u8 {
+        if pa[i] != pb[i] { return false }
+        i += 1usize
+    }
+    return pa[i] == pb[i]
+}
+
+fn main() -> i32 {
+    println("1. Testing compiled regex alternation, classes & anchors...");
+    let r1 = Regex::compile("^(rad|llvm)-[a-z0-9]+$")
+    let rx1 = match r1 {
+        Result::Ok(x) => x,
+        Result::Err(_) => { println("FAIL: compile error"); return 1 }
+    }
+    if !rx1.is_match("rad-026") || !rx1.is_match("llvm-21") || rx1.is_match("gcc-14") || rx1.is_match("xrad-026") {
+        println("FAIL: anchored alternation check failed")
+        return 1
+    }
+
+    println("2. Testing bounded quantifiers, \\d+ find_all & replace_all...");
+    let r2 = Regex::compile(r"\d{2,4}-[a-f]+")
+    let rx2 = match r2 {
+        Result::Ok(x) => x,
+        Result::Err(_) => { println("FAIL: compile error r2"); return 1 }
+    }
+    let all = rx2.find_all("id=12-ab, next=9999-cafe, skip=1-ab")
+    if all.len != 2usize {
+        println("FAIL: find_all expected 2 matches")
+        return 1
+    }
+    let rep = rx2.replace_all("v1=12-ab v2=345-cd", "TAG")
+    if !rx_eq(rep.as_ptr() as str, "v1=TAG v2=TAG") {
+        println("FAIL: replace_all mismatch")
+        return 1
+    }
+
+    println("rad-regex tests PASSED")
+    return 0
+}

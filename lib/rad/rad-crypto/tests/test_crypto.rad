@@ -1,0 +1,82 @@
+import "../src/lib.rad";
+
+fn bytes_from_str(s: str) -> Vec<u8> {
+    var v: Vec<u8> = Vec.new()
+    let p = s as *raw u8
+    var i: usize = 0usize
+    while p[i] != 0u8 {
+        v.push(p[i])
+        i += 1usize
+    }
+    return v
+}
+
+fn main() -> i32 {
+    println("1. Testing SHA-256 ('abc') & HMAC-SHA256 RFC 4231 test vector...");
+    let abc_hash = sha256_bytes(bytes_from_str("abc"))
+    let abc_hex = hex_encode(abc_hash)
+    let exp_abc = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+    let ep = exp_abc as *raw u8
+    if abc_hex.len() != 64usize {
+        println("FAIL: SHA-256 digest length mismatch")
+        return 1
+    }
+    for i in 0usize..64usize {
+        if abc_hex.as_ptr()[i] != ep[i] {
+            println("FAIL: SHA-256 vector mismatch")
+            return 1
+        }
+    }
+
+    // RFC 4231 Test Case 1: key = 20 x 0x0b, data = "Hi There"
+    var hkey: Vec<u8> = Vec.new()
+    for _i in 0..20 { hkey.push(0x0bu8) }
+    let mac = hmac_sha256(hkey, bytes_from_str("Hi There"))
+    let mac_hex = hex_encode(mac)
+    let exp_mac = "b0344c61d8db38535ca8afceaf0bf12b881dc200c9833da726e9376c2e32cff7"
+    let mp = exp_mac as *raw u8
+    for i in 0usize..64usize {
+        if mac_hex.as_ptr()[i] != mp[i] {
+            println("FAIL: HMAC-SHA256 RFC 4231 mismatch")
+            return 1
+        }
+    }
+
+    println("2. Testing ChaCha20 keystream & AeadBox seal/open + tamper rejection...");
+    var key: Vec<u8> = Vec.new()
+    for i in 0usize..32usize { key.push(i as u8) }
+    var nonce: Vec<u8> = Vec.new()
+    for i in 0usize..12usize { nonce.push((i + 100usize) as u8) }
+
+    let msg = bytes_from_str("Rad v0.2.6 Zero-Dependency AEAD")
+    let aad = bytes_from_str("header-v1")
+    var sealed = AeadBox::seal(key, nonce, aad, msg)
+    let opened = AeadBox::open(key, nonce, aad, sealed)
+    if let Option::Some(pt) = opened {
+        if !constant_time_eq(pt, msg) {
+            println("FAIL: AEAD decrypted plaintext mismatch")
+            return 1
+        }
+    } else {
+        println("FAIL: AeadBox::open returned None on valid ciphertext")
+        return 1
+    }
+
+    // Tamper ciphertext byte 0 -> must reject cleanly
+    sealed.ptr[0usize] ^= 1u8
+    if let Option::Some(_) = AeadBox::open(key, nonce, aad, sealed) {
+        println("FAIL: AeadBox::open accepted tampered ciphertext")
+        return 1
+    }
+
+    println("3. Testing HKDF-SHA256 key expansion...");
+    let prk = HkdfSha256::extract(bytes_from_str("salt"), bytes_from_str("ikm"))
+    let okm = HkdfSha256::expand(prk, bytes_from_str("info"), 42usize)
+    if okm.len != 42usize {
+        println("FAIL: HKDF output length != 42")
+        return 1
+    }
+
+    println("rad-crypto tests PASSED")
+    return 0
+}

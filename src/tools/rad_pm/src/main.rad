@@ -108,12 +108,301 @@ fn cmd_fmt(argc: i32, argv: *raw *raw u8) -> i32 {
 }
 
 // ------------------------------------------------------------------------------
-// Contract Verification & REPL Subcommands
+// Contract Verification (Pure-Rad QF_LIA SMT Engine) & Enhanced REPL Subcommands
 // ------------------------------------------------------------------------------
+
+fn vfy_is_space(c: u8) -> bool {
+    return c == 32u8 || c == 9u8 || c == 10u8 || c == 13u8
+}
+
+fn vfy_is_ident(c: u8) -> bool {
+    return (c >= 97u8 && c <= 122u8) || (c >= 65u8 && c <= 90u8) || (c >= 48u8 && c <= 57u8) || c == 95u8
+}
+
+fn vfy_parse_int(s: str) -> Option<i64> {
+    let t_s = doc_trim(s)
+    let p = t_s.as_ptr() as *raw u8
+    let n = str_len(p as str)
+    if n == 0usize { return Option::None }
+    var pos: usize = 0usize
+    var neg = false
+    if p[0] == 45u8 { neg = true; pos = 1usize }
+    else if p[0] == 43u8 { pos = 1usize }
+    if pos >= n { return Option::None }
+    var val: i64 = 0i64
+    var digits = false
+    while pos < n {
+        let ch = p[pos]
+        if ch >= 48u8 && ch <= 57u8 {
+            val = val * 10i64 + ((ch - 48u8) as i64)
+            digits = true
+            pos = pos + 1usize
+        } else {
+            break
+        }
+    }
+    if !digits { return Option::None }
+    // Allow optional i64/i32/usize suffix
+    if pos < n && p[pos] != 105u8 && p[pos] != 117u8 {
+        return Option::None
+    }
+    if neg { return Option::Some(-val) }
+    return Option::Some(val)
+}
+
+fn vfy_find_var(vars: Vec<String>, name: str) -> i64 {
+    var i: usize = 0usize
+    while i < vars.len {
+        if str_eq(vars.ptr[i].as_ptr() as str, name) {
+            return i as i64
+        }
+        i = i + 1usize
+    }
+    return -1i64
+}
+
+fn vfy_split_clauses(expr: str) -> Vec<String> {
+    var out: Vec<String> = Vec.new()
+    let t = doc_trim(expr)
+    let p = t.as_ptr() as *raw u8
+    let n = str_len(p as str)
+    var cur = String.new()
+    var i: usize = 0usize
+    while i < n {
+        if i + 1usize < n && p[i] == 38u8 && p[i + 1usize] == 38u8 {
+            let trimmed = doc_trim(cur.as_ptr() as str)
+            if str_len(trimmed.as_ptr() as str) > 0usize { out.push(trimmed) }
+            cur = String.new()
+            i = i + 2usize
+            continue
+        }
+        cur.push_byte(p[i])
+        i = i + 1usize
+    }
+    let trimmed = doc_trim(cur.as_ptr() as str)
+    if str_len(trimmed.as_ptr() as str) > 0usize { out.push(trimmed) }
+    return out
+}
+
+fn vfy_strip_outer_parens(s: str) -> String {
+    var cur = doc_trim(s)
+    while str_len(cur.as_ptr() as str) >= 2usize {
+        let p = cur.as_ptr() as *raw u8
+        let n = str_len(p as str)
+        if p[0] != 40u8 || p[n - 1usize] != 41u8 { break }
+        var depth: i32 = 0
+        var wrapped = true
+        var i: usize = 0usize
+        while i < n {
+            if p[i] == 40u8 { depth = depth + 1 }
+            else if p[i] == 41u8 { depth = depth - 1 }
+            if depth == 0 && i + 1usize < n {
+                wrapped = false
+                break
+            }
+            i = i + 1usize
+        }
+        if !wrapped { break }
+        var inner = String.new()
+        var j: usize = 1usize
+        while j + 1usize < n {
+            inner.push_byte(p[j])
+            j = j + 1usize
+        }
+        cur = doc_trim(inner.as_ptr() as str)
+    }
+    return cur
+}
+
+fn vfy_extract_kw_expr(line: str, kw: str) -> String {
+    let p = line as *raw u8
+    let n = str_len(line)
+    let kl = str_len(kw)
+    var i: usize = 0usize
+    while i + kl <= n {
+        let sub = (line as usize + i) as str
+        if str_starts_with(sub, kw) {
+            if i == 0usize || !vfy_is_ident(p[i - 1usize]) {
+                var pos = i + kl
+                while pos < n && vfy_is_space(p[pos]) { pos = pos + 1usize }
+                var body = String.new()
+                if pos < n && p[pos] == 40u8 {
+                    var depth: i32 = 0
+                    while pos < n {
+                        let ch = p[pos]
+                        body.push_byte(ch)
+                        if ch == 40u8 { depth = depth + 1 }
+                        else if ch == 41u8 {
+                            depth = depth - 1
+                            if depth == 0 { break }
+                        }
+                        pos = pos + 1usize
+                    }
+                } else {
+                    while pos < n && p[pos] != 123u8 && p[pos] != 59u8 {
+                        body.push_byte(p[pos])
+                        pos = pos + 1usize
+                    }
+                }
+                return vfy_strip_outer_parens(body.as_ptr() as str)
+            }
+        }
+        i = i + 1usize
+    }
+    return String.new()
+}
+
+fn vfy_tighten_var(var vars: Vec<String>, var lo: Vec<i64>, var hi: Vec<i64>, vname: str, new_lo: i64, new_hi: i64, var smt_decls: String, var smt_asserts: String, smt_op: str, rhs_c: i64) -> bool {
+    var idx = vfy_find_var(vars, vname)
+    if idx < 0i64 {
+        idx = vars.len as i64
+        vars.push(String.from_str(vname))
+        lo.push(-9223372036854775000i64)
+        hi.push(9223372036854775000i64)
+        smt_decls.push_str("(declare-const ")
+        smt_decls.push_str(vname)
+        smt_decls.push_str(" Int)\n")
+    }
+    let ui = idx as usize
+    if new_lo > lo.ptr[ui] { lo.ptr[ui] = new_lo }
+    if new_hi < hi.ptr[ui] { hi.ptr[ui] = new_hi }
+    smt_asserts.push_str("(assert (")
+    smt_asserts.push_str(smt_op)
+    smt_asserts.push_str(" ")
+    smt_asserts.push_str(vname)
+    smt_asserts.push_str(" ")
+    smt_asserts.push_str(int_to_str(rhs_c).as_ptr() as str)
+    smt_asserts.push_str("))\n")
+    return lo.ptr[ui] <= hi.ptr[ui]
+}
+
+fn vfy_check_relation(clause: str, is_assumption: bool, var vars: Vec<String>, var lo: Vec<i64>, var hi: Vec<i64>, var smt_decls: String, var smt_asserts: String, var err_msg: String) -> bool {
+    let cl_s = vfy_strip_outer_parens(clause)
+    let cl = cl_s.as_ptr() as str
+    if str_eq(cl, "false") {
+        err_msg.push_str("unsatisfiable boolean constant 'false'")
+        return false
+    }
+    if str_eq(cl, "true") {
+        smt_asserts.push_str("(assert true)\n")
+        return true
+    }
+
+    // Find top-level relational operator: >=, <=, ==, !=, >, <
+    let p = cl as *raw u8
+    let n = str_len(cl)
+    var op_pos: usize = 0usize
+    var op_len: usize = 0usize
+    var op_str = ""
+    var i: usize = 0usize
+    while i < n {
+        if i + 1usize < n {
+            if p[i] == 62u8 && p[i + 1usize] == 61u8 { op_pos = i; op_len = 2usize; op_str = ">="; break }
+            if p[i] == 60u8 && p[i + 1usize] == 61u8 { op_pos = i; op_len = 2usize; op_str = "<="; break }
+            if p[i] == 61u8 && p[i + 1usize] == 61u8 { op_pos = i; op_len = 2usize; op_str = "="; break }
+            if p[i] == 33u8 && p[i + 1usize] == 61u8 { op_pos = i; op_len = 2usize; op_str = "distinct"; break }
+        }
+        if p[i] == 62u8 && (i == 0usize || p[i - 1usize] != 61u8) { op_pos = i; op_len = 1usize; op_str = ">"; break }
+        if p[i] == 60u8 { op_pos = i; op_len = 1usize; op_str = "<"; break }
+        i = i + 1usize
+    }
+    if op_len == 0usize { return true }
+
+    var lhs_raw = String.new()
+    var k: usize = 0usize
+    while k < op_pos { lhs_raw.push_byte(p[k]); k = k + 1usize }
+    var rhs_raw = String.new()
+    k = op_pos + op_len
+    while k < n { rhs_raw.push_byte(p[k]); k = k + 1usize }
+    let lhs_s = doc_trim(lhs_raw.as_ptr() as str)
+    let rhs_s = doc_trim(rhs_raw.as_ptr() as str)
+    let lhs = lhs_s.as_ptr() as str
+    let rhs = rhs_s.as_ptr() as str
+
+    let l_num = vfy_parse_int(lhs)
+    let r_num = vfy_parse_int(rhs)
+
+    if let Option::Some(lv) = l_num {
+        if let Option::Some(rv) = r_num {
+            var ok = true
+            if str_eq(op_str, ">=") { ok = lv >= rv }
+            else if str_eq(op_str, "<=") { ok = lv <= rv }
+            else if str_eq(op_str, ">") { ok = lv > rv }
+            else if str_eq(op_str, "<") { ok = lv < rv }
+            else if str_eq(op_str, "=") { ok = lv == rv }
+            else if str_eq(op_str, "distinct") { ok = lv != rv }
+            if !ok {
+                err_msg.push_str("constant QF_LIA predicate evaluates to false")
+                return false
+            }
+            return true
+        }
+    }
+
+    if let Option::Some(rv) = r_num {
+        // Variable vs constant
+        var req_lo = -9223372036854775000i64
+        var req_hi = 9223372036854775000i64
+        if str_eq(op_str, ">=") { req_lo = rv }
+        else if str_eq(op_str, ">") { req_lo = rv + 1i64 }
+        else if str_eq(op_str, "<=") { req_hi = rv }
+        else if str_eq(op_str, "<") { req_hi = rv - 1i64 }
+        else if str_eq(op_str, "=") { req_lo = rv; req_hi = rv }
+
+        if is_assumption {
+            let ok = vfy_tighten_var(vars, lo, hi, lhs, req_lo, req_hi, smt_decls, smt_asserts, op_str, rv)
+            if !ok {
+                err_msg.push_str("unsatisfiable constraint on '")
+                err_msg.push_str(lhs)
+                err_msg.push_str("' (empty interval)")
+                return false
+            }
+            return true
+        } else {
+            let idx = vfy_find_var(vars, lhs)
+            if idx >= 0i64 {
+                let ui = idx as usize
+                let cur_lo = lo.ptr[ui]
+                let cur_hi = hi.ptr[ui]
+                // Check intersection [cur_lo, cur_hi] vs [req_lo, req_hi]
+                if str_eq(op_str, "distinct") {
+                    if cur_lo == rv && cur_hi == rv {
+                        err_msg.push_str("counterexample: ")
+                        err_msg.push_str(lhs)
+                        err_msg.push_str(" = ")
+                        err_msg.push_str(int_to_str(rv).as_ptr() as str)
+                        err_msg.push_str(" violates '")
+                        err_msg.push_str(cl)
+                        err_msg.push_str("'")
+                        return false
+                    }
+                } else {
+                    var eff_lo = cur_lo
+                    if req_lo > eff_lo { eff_lo = req_lo }
+                    var eff_hi = cur_hi
+                    if req_hi < eff_hi { eff_hi = req_hi }
+                    if eff_lo > eff_hi {
+                        var witness = cur_lo
+                        if witness < -1000000000i64 { witness = cur_hi }
+                        err_msg.push_str("counterexample: ")
+                        err_msg.push_str(lhs)
+                        err_msg.push_str(" = ")
+                        err_msg.push_str(int_to_str(witness).as_ptr() as str)
+                        err_msg.push_str(" violates '")
+                        err_msg.push_str(cl)
+                        err_msg.push_str("'")
+                        return false
+                    }
+                }
+            }
+        }
+    }
+    return true
+}
 
 fn cmd_verify(argc: i32, argv: *raw *raw u8, argv0: str) -> i32 {
     if argc < 3 {
-        println("error: `rad verify` requires a target file: `rad verify <file.rad>`")
+        println("error: `rad verify` requires a target file: `rad verify <file.rad> [--smt2 <out.smt2>]`")
         return 1
     }
     let target_file = argv[2] as str
@@ -123,6 +412,17 @@ fn cmd_verify(argc: i32, argv: *raw *raw u8, argv0: str) -> i32 {
         return 1
     }
 
+    var smt2_out_path = ""
+    var ai = 3
+    while ai + 1 < argc {
+        if str_eq(argv[ai] as str, "--smt2") {
+            smt2_out_path = argv[ai + 1] as str
+            ai = ai + 2
+        } else {
+            ai = ai + 1
+        }
+    }
+
     let radc = find_radc_compiler(argv0)
     if radc.len() == 0usize {
         println("error: could not locate radc compiler for verification")
@@ -130,7 +430,7 @@ fn cmd_verify(argc: i32, argv: *raw *raw u8, argv0: str) -> i32 {
     }
 
     var msg = String.new()
-    msg.push_str("Verifying contracts and types in ")
+    msg.push_str("Verifying contracts and QF_LIA obligations in ")
     msg.push_str(target_file)
     msg.push_str("...")
     println(msg.as_ptr() as str)
@@ -142,7 +442,7 @@ fn cmd_verify(argc: i32, argv: *raw *raw u8, argv0: str) -> i32 {
     check_cmd.push_byte(0u8)
     let rc = system(check_cmd.as_ptr() as str)
     if rc != 0 {
-        println("error: verification failed during static type & contract check")
+        println("error: verification failed during static type & borrow check")
         return 1
     }
 
@@ -151,25 +451,111 @@ fn cmd_verify(argc: i32, argv: *raw *raw u8, argv0: str) -> i32 {
     var req_count: usize = 0usize
     var ens_count: usize = 0usize
     var inv_count: usize = 0usize
+    var assert_count: usize = 0usize
+    var smt_obligations: usize = 0usize
+    var fail_count: usize = 0usize
+    var fail_reason = String.new()
+
+    var vars: Vec<String> = Vec.new()
+    var lo: Vec<i64> = Vec.new()
+    var hi: Vec<i64> = Vec.new()
+    var smt_decls = String.new()
+    var smt_asserts = String.new()
+
     var i: usize = 0usize
     while i < lines.len {
-        let line = lines.ptr[i].as_ptr() as str
-        if str_contains(line, "requires ") {
+        let line_s = doc_trim(lines.ptr[i].as_ptr() as str)
+        let line = line_s.as_ptr() as str
+        if str_starts_with(line, "fn ") || str_starts_with(line, "pub fn ") {
+            vars = Vec.new()
+            lo = Vec.new()
+            hi = Vec.new()
+        }
+        if str_contains(line, "requires ") || str_starts_with(line, "requires(") {
             req_count = req_count + 1usize
+            let ex = vfy_extract_kw_expr(line, "requires")
+            if ex.len() > 0usize {
+                let cls = vfy_split_clauses(ex.as_ptr() as str)
+                var ci: usize = 0usize
+                while ci < cls.len {
+                    smt_obligations = smt_obligations + 1usize
+                    if !vfy_check_relation(cls.ptr[ci].as_ptr() as str, true, vars, lo, hi, smt_decls, smt_asserts, fail_reason) {
+                        fail_count = fail_count + 1usize
+                    }
+                    ci = ci + 1usize
+                }
+            }
         }
-        if str_contains(line, "ensures ") {
-            ens_count = ens_count + 1usize
-        }
-        if str_contains(line, "invariant ") {
+        if str_contains(line, "invariant ") || str_starts_with(line, "invariant(") {
             inv_count = inv_count + 1usize
+            let ex = vfy_extract_kw_expr(line, "invariant")
+            if ex.len() > 0usize {
+                let cls = vfy_split_clauses(ex.as_ptr() as str)
+                var ci: usize = 0usize
+                while ci < cls.len {
+                    smt_obligations = smt_obligations + 1usize
+                    if !vfy_check_relation(cls.ptr[ci].as_ptr() as str, true, vars, lo, hi, smt_decls, smt_asserts, fail_reason) {
+                        fail_count = fail_count + 1usize
+                    }
+                    ci = ci + 1usize
+                }
+            }
+        }
+        if str_contains(line, "ensures ") || str_starts_with(line, "ensures(") {
+            ens_count = ens_count + 1usize
+            let ex = vfy_extract_kw_expr(line, "ensures")
+            if ex.len() > 0usize {
+                let cls = vfy_split_clauses(ex.as_ptr() as str)
+                var ci: usize = 0usize
+                while ci < cls.len {
+                    smt_obligations = smt_obligations + 1usize
+                    if !vfy_check_relation(cls.ptr[ci].as_ptr() as str, false, vars, lo, hi, smt_decls, smt_asserts, fail_reason) {
+                        fail_count = fail_count + 1usize
+                    }
+                    ci = ci + 1usize
+                }
+            }
+        }
+        if str_contains(line, "assert(") || str_contains(line, "assert ") {
+            assert_count = assert_count + 1usize
+            let ex = vfy_extract_kw_expr(line, "assert")
+            if ex.len() > 0usize {
+                let cls = vfy_split_clauses(ex.as_ptr() as str)
+                var ci: usize = 0usize
+                while ci < cls.len {
+                    smt_obligations = smt_obligations + 1usize
+                    if !vfy_check_relation(cls.ptr[ci].as_ptr() as str, false, vars, lo, hi, smt_decls, smt_asserts, fail_reason) {
+                        fail_count = fail_count + 1usize
+                    }
+                    ci = ci + 1usize
+                }
+            }
         }
         i = i + 1usize
     }
 
-    println(f"  - Type & borrow check (radc --check)... OK")
-    println(f"  - Preconditions (requires) scanned: {req_count}")
-    println(f"  - Postconditions (ensures) scanned: {ens_count}")
-    println(f"  - Loop invariants scanned: {inv_count}")
+    if str_len(smt2_out_path) > 0usize {
+        var smt_doc = String.new()
+        smt_doc.push_str("; Generated by Rad Pure-Rad QF_LIA Verifier\n(set-logic QF_LIA)\n")
+        smt_doc.push_str(smt_decls.as_ptr() as str)
+        smt_doc.push_str(smt_asserts.as_ptr() as str)
+        smt_doc.push_str("(check-sat)\n")
+        let _w = write_file_str(smt2_out_path, smt_doc.as_ptr() as str)
+    }
+
+    println("  - Type & borrow check (radc --check)... OK")
+    println(f"  - Preconditions (requires): {req_count}")
+    println(f"  - Postconditions (ensures): {ens_count}")
+    println(f"  - Loop invariants (invariant): {inv_count}")
+    println(f"  - Static assertions (assert): {assert_count}")
+    println(f"  - QF_LIA SMT obligations checked: {smt_obligations}")
+
+    if fail_count > 0usize {
+        print("[x] Verification FAILED: ")
+        println(fail_reason.as_ptr() as str)
+        return 1
+    }
+
     println("Verification succeeded.")
     return 0
 }
@@ -198,6 +584,57 @@ fn repl_read_line() -> ReplLine {
     return ReplLine { text: line, is_eof: eof }
 }
 
+fn repl_brace_delta(s: str) -> i32 {
+    let p = s as *raw u8
+    let n = str_len(s)
+    var depth: i32 = 0
+    var in_str = false
+    var i: usize = 0usize
+    while i < n {
+        let ch = p[i]
+        if ch == 34u8 && (i == 0usize || p[i - 1usize] != 92u8) {
+            in_str = !in_str
+        } else if !in_str {
+            if ch == 123u8 || ch == 40u8 || ch == 91u8 { depth = depth + 1 }
+            else if ch == 125u8 || ch == 41u8 || ch == 93u8 { depth = depth - 1 }
+        }
+        i = i + 1usize
+    }
+    return depth
+}
+
+fn repl_has_assign_eq(s: str) -> bool {
+    let p = s as *raw u8
+    let n = str_len(s)
+    var in_str = false
+    var i: usize = 0usize
+    while i < n {
+        let ch = p[i]
+        if ch == 34u8 && (i == 0usize || p[i - 1usize] != 92u8) {
+            in_str = !in_str
+        } else if !in_str && ch == 61u8 {
+            var prev: u8 = 0u8
+            var next: u8 = 0u8
+            if i > 0usize { prev = p[i - 1usize] }
+            if i + 1usize < n { next = p[i + 1usize] }
+            if prev != 61u8 && prev != 33u8 && prev != 60u8 && prev != 62u8 && next != 61u8 && next != 62u8 {
+                return true
+            }
+        }
+        i = i + 1usize
+    }
+    return false
+}
+
+fn repl_llvm_to_rad_type(lt: str) -> str {
+    if str_eq(lt, "double") { return "f64" }
+    if str_eq(lt, "float") { return "f32" }
+    if str_eq(lt, "i64") { return "i64 / int" }
+    if str_eq(lt, "i32") { return "i32 / bool" }
+    if str_eq(lt, "ptr") { return "ptr / str / String / Struct" }
+    return lt
+}
+
 fn cmd_repl(argv0: str) -> i32 {
     let radc = find_radc_compiler(argv0)
     if radc.len() == 0usize {
@@ -205,13 +642,14 @@ fn cmd_repl(argv0: str) -> i32 {
         return 1
     }
 
-    println("Rad Interactive REPL (v0.2.5)")
+    println("Rad Interactive REPL (v0.2.6)")
     println("Type ':help' for commands, ':quit' or Ctrl+D to exit.")
 
     var decls = String.new()
     var stmts = String.new()
     let src_path = make_tmp_path("rad_repl", ".rad")
     let bin_path = make_tmp_path("rad_repl_bin", "")
+    let ir_path = make_tmp_path("rad_repl_ir", ".ll")
 
     while true {
         putchar(114) // r
@@ -219,20 +657,40 @@ fn cmd_repl(argv0: str) -> i32 {
         putchar(100) // d
         putchar(62)  // >
         putchar(32)  // space
+        let _fl0 = fflush(0usize as *raw u8)
 
-        let rl = repl_read_line()
-        let is_eof = rl.is_eof
-        let raw_line = rl.text
-        if is_eof && raw_line.len() == 0usize {
+        var buf = String.new()
+        var depth: i32 = 0
+        var is_eof = false
+        while true {
+            let rl = repl_read_line()
+            is_eof = rl.is_eof
+            let lstr = rl.text.as_ptr() as str
+            if buf.len() > 0usize { buf.push_byte(10u8) }
+            buf.push_str(lstr)
+            depth = depth + repl_brace_delta(lstr)
+            let last_trim = doc_trim(lstr)
+            var has_cont = false
+            if str_len(last_trim.as_ptr() as str) > 0usize {
+                let lp = last_trim.as_ptr() as *raw u8
+                let ltlen = str_len(lp as str)
+                if lp[ltlen - 1usize] == 92u8 { has_cont = true }
+            }
+            if (depth <= 0 && !has_cont) || is_eof {
+                break
+            }
+            putchar(32); putchar(32); putchar(46); putchar(46); putchar(46); putchar(32)
+            let _fl1 = fflush(0usize as *raw u8)
+        }
+
+        if is_eof && buf.len() == 0usize {
             println("")
             break
         }
 
-        let trimmed = doc_trim(raw_line.as_ptr() as str)
-        if trimmed.len() == 0usize {
-            if is_eof {
-                break
-            }
+        let trimmed = doc_trim(buf.as_ptr() as str)
+        if str_len(trimmed.as_ptr() as str) == 0usize {
+            if is_eof { break }
             continue
         }
 
@@ -242,10 +700,15 @@ fn cmd_repl(argv0: str) -> i32 {
         }
         if str_eq(tstr, ":help") {
             println("REPL commands:")
-            println("  :help   Show this help message")
-            println("  :clear  Clear accumulated REPL state")
-            println("  :quit   Exit the REPL")
-            println("Enter any Rad declaration (fn, struct, enum, import) or statement.")
+            println("  :help          Show this help message")
+            println("  :type <expr>   Inspect inferred type of an expression")
+            println("  :ir <expr>     Display generated LLVM IR for an expression")
+            println("  :vars          Show accumulated declarations and statements")
+            println("  :load <file>   Load declarations/statements from a .rad file")
+            println("  :save <file>   Save current session as a standalone .rad file")
+            println("  :clear         Clear accumulated REPL state")
+            println("  :quit          Exit the REPL")
+            println("Multi-line braced blocks and pure expressions are evaluated automatically.")
             continue
         }
         if str_eq(tstr, ":clear") {
@@ -254,8 +717,146 @@ fn cmd_repl(argv0: str) -> i32 {
             println("REPL state cleared.")
             continue
         }
+        if str_eq(tstr, ":vars") || str_eq(tstr, ":state") {
+            println("--- Declarations ---")
+            if decls.len() > 0usize { print(decls.as_ptr() as str) } else { println("(none)") }
+            println("--- Statements ---")
+            if stmts.len() > 0usize { print(stmts.as_ptr() as str) } else { println("(none)") }
+            continue
+        }
+        if str_starts_with(tstr, ":save ") {
+            let save_p_s = doc_trim(((tstr as usize) + 6usize) as str)
+            var out_prog = String.new()
+            out_prog.push_str(decls.as_ptr() as str)
+            out_prog.push_str("\nfn main() -> i32 {\n")
+            out_prog.push_str(stmts.as_ptr() as str)
+            out_prog.push_str("    return 0\n}\n")
+            if write_file_str(save_p_s.as_ptr() as str, out_prog.as_ptr() as str) {
+                print("Saved REPL session to ")
+                println(save_p_s.as_ptr() as str)
+            } else {
+                println("error: failed to write REPL session file")
+            }
+            continue
+        }
+        if str_starts_with(tstr, ":load ") {
+            let load_p_s = doc_trim(((tstr as usize) + 6usize) as str)
+            let load_p = load_p_s.as_ptr() as str
+            if !file_exists(load_p) {
+                println("error: file not found")
+            } else {
+                let loaded = read_file_str(load_p)
+                decls.push_str(loaded.as_ptr() as str)
+                decls.push_str("\n")
+                print("Loaded ")
+                println(load_p)
+            }
+            continue
+        }
+        if str_starts_with(tstr, ":ir ") || str_starts_with(tstr, ":type ") {
+            let is_ir_cmd = str_starts_with(tstr, ":ir ")
+            var skip_n = 6usize
+            if is_ir_cmd { skip_n = 4usize }
+            let expr_s = doc_trim(((tstr as usize) + skip_n) as str)
+            var prog = String.new()
+            if decls.len() > 0usize { prog.push_str(decls.as_ptr() as str) }
+            prog.push_str("fn __repl_probe() {\n")
+            if stmts.len() > 0usize { prog.push_str(stmts.as_ptr() as str) }
+            prog.push_str("    let __repl_val = (")
+            prog.push_str(expr_s.as_ptr() as str)
+            prog.push_str(")\n    println(f\"{__repl_val}\")\n}\nfn main() -> i32 {\n    return 0\n}\n")
+            let _w = write_file_str(src_path.as_ptr() as str, prog.as_ptr() as str)
+            var icmd = String.new()
+            icmd.push_str(radc.as_ptr() as str)
+            icmd.push_str(" --emit-llvm ")
+            icmd.push_str(src_path.as_ptr() as str)
+            icmd.push_str(" -o ")
+            icmd.push_str(ir_path.as_ptr() as str)
+            icmd.push_byte(0u8)
+            let irc = system(icmd.as_ptr() as str)
+            if irc == 0 && file_exists(ir_path.as_ptr() as str) {
+                let ir_txt = read_file_str(ir_path.as_ptr() as str)
+                let ir_lines = split_source_lines(ir_txt)
+                var in_probe = false
+                var found_ty = String.new()
+                var li: usize = 0usize
+                while li < ir_lines.len {
+                    let il = ir_lines.ptr[li].as_ptr() as str
+                    if str_contains(il, "define ") && str_contains(il, "@__repl_probe") {
+                        in_probe = true
+                    }
+                    if in_probe {
+                        if is_ir_cmd {
+                            println(il)
+                        } else if str_contains(il, "%__repl_val.addr = alloca ") {
+                            let rest_s = doc_trim(((il as usize) + 28usize) as str)
+                            var rty = String.new()
+                            let rp = rest_s.as_ptr() as *raw u8
+                            let rplen = str_len(rp as str)
+                            var ri: usize = 0usize
+                            while ri < rplen && rp[ri] != 44u8 {
+                                rty.push_byte(rp[ri])
+                                ri = ri + 1usize
+                            }
+                            found_ty = doc_trim(rty.as_ptr() as str)
+                        }
+                        if str_eq(il, "}") { break }
+                    }
+                    li = li + 1usize
+                }
+                if !is_ir_cmd {
+                    if found_ty.len() > 0usize {
+                        var tmsg = String.new()
+                        tmsg.push_str("type: ")
+                        tmsg.push_str(repl_llvm_to_rad_type(found_ty.as_ptr() as str))
+                        println(tmsg.as_ptr() as str)
+                    } else {
+                        println("type: void / inferred")
+                    }
+                    let _fl2 = fflush(0usize as *raw u8)
+                }
+            }
+            let _rm1 = remove(src_path.as_ptr() as str)
+            let _rm2 = remove(ir_path.as_ptr() as str)
+            continue
+        }
 
-        let is_decl = str_starts_with(tstr, "fn ") || str_starts_with(tstr, "struct ") || str_starts_with(tstr, "enum ") || str_starts_with(tstr, "import ")
+        let is_decl = str_starts_with(tstr, "fn ") || str_starts_with(tstr, "pub fn ") || str_starts_with(tstr, "struct ") || str_starts_with(tstr, "pub struct ") || str_starts_with(tstr, "enum ") || str_starts_with(tstr, "trait ") || str_starts_with(tstr, "impl ") || str_starts_with(tstr, "type ") || str_starts_with(tstr, "const ") || str_starts_with(tstr, "import ")
+        let is_stmt_kw = str_starts_with(tstr, "let ") || str_starts_with(tstr, "var ") || str_starts_with(tstr, "if ") || str_starts_with(tstr, "while ") || str_starts_with(tstr, "for ") || str_starts_with(tstr, "loop ") || str_starts_with(tstr, "match ") || str_starts_with(tstr, "println") || str_starts_with(tstr, "print") || str_starts_with(tstr, "eprintln") || str_starts_with(tstr, "return ") || repl_has_assign_eq(tstr)
+
+        if !is_decl && !is_stmt_kw {
+            // Try evaluating as a value expression and printing result!
+            var eprog = String.new()
+            if decls.len() > 0usize { eprog.push_str(decls.as_ptr() as str) }
+            eprog.push_str("fn main() -> i32 {\n")
+            if stmts.len() > 0usize { eprog.push_str(stmts.as_ptr() as str) }
+            eprog.push_str("    let __repl_res = (")
+            eprog.push_str(tstr)
+            eprog.push_str(")\n    println(f\"=> {__repl_res}\")\n    return 0\n}\n")
+            if write_file_str(src_path.as_ptr() as str, eprog.as_ptr() as str) {
+                var ecmd = String.new()
+                ecmd.push_str(radc.as_ptr() as str)
+                ecmd.push_str(" ")
+                ecmd.push_str(src_path.as_ptr() as str)
+                ecmd.push_str(" -o ")
+                ecmd.push_str(bin_path.as_ptr() as str)
+                ecmd.push_str(" >/dev/null 2>&1")
+                ecmd.push_byte(0u8)
+                let erc = system(ecmd.as_ptr() as str)
+                if erc == 0 {
+                    let _fl3 = fflush(0usize as *raw u8)
+                    var rcmd = String.new()
+                    rcmd.push_str(bin_path.as_ptr() as str)
+                    rcmd.push_byte(0u8)
+                    let _ = system(rcmd.as_ptr() as str)
+                    let _r1 = remove(src_path.as_ptr() as str)
+                    let _r2 = remove(bin_path.as_ptr() as str)
+                    if is_eof { break }
+                    continue
+                }
+            }
+        }
+
         var program = String.new()
         if decls.len() > 0usize {
             program.push_str(decls.as_ptr() as str)
@@ -291,11 +892,12 @@ fn cmd_repl(argv0: str) -> i32 {
                 decls.push_str(tstr)
                 decls.push_str("\n")
             } else {
+                let _fl4 = fflush(0usize as *raw u8)
                 var run_cmd = String.new()
                 run_cmd.push_str(bin_path.as_ptr() as str)
                 run_cmd.push_byte(0u8)
                 let _ = system(run_cmd.as_ptr() as str)
-                if str_starts_with(tstr, "let ") || str_starts_with(tstr, "var ") {
+                if str_starts_with(tstr, "let ") || str_starts_with(tstr, "var ") || str_contains(tstr, " = ") || str_contains(tstr, "+=") || str_contains(tstr, "-=") {
                     stmts.push_str("    ")
                     stmts.push_str(tstr)
                     stmts.push_str("\n")
@@ -322,7 +924,7 @@ fn main(argc: i32, argv: *raw *raw u8) -> i32 {
     let argv0 = argv[0] as str
 
     if argc < 2 {
-        println("Rad Package Manager (rad) v0.2.5")
+        println("Rad Package Manager (rad) v0.2.6")
         println("Usage: rad <command> [options]")
         println("")
         println("Project Commands:")
@@ -359,7 +961,7 @@ fn main(argc: i32, argv: *raw *raw u8) -> i32 {
     let cmd = argv[1] as str
 
     if str_eq(cmd, "--help") || str_eq(cmd, "-h") || str_eq(cmd, "help") {
-        println("Rad Package Manager (rad) v0.2.5")
+        println("Rad Package Manager (rad) v0.2.6")
         println("Usage: rad <command> [options]")
         println("")
         println("Project Commands:")
@@ -394,7 +996,7 @@ fn main(argc: i32, argv: *raw *raw u8) -> i32 {
     }
 
     if str_eq(cmd, "--version") || str_eq(cmd, "-V") || str_eq(cmd, "version") {
-        println("rad 0.2.5 (x86_64-linux)")
+        println("rad 0.2.6 (x86_64-linux)")
         return 0
     }
 

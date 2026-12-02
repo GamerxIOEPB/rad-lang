@@ -129,6 +129,8 @@ fn parse_cli_args(argc: i32, argv: *raw *raw u8) -> CompilerOptions {
         } else if str_eq(arg, "--target") && i + 1usize < total {
             i = i + 1usize
             target_triple = String.from_str(argv[i] as str)
+        } else if str_starts_with(arg, "--target=") {
+            target_triple = String.from_str(((arg as usize) + 9usize) as str)
         } else if str_eq(arg, "--linker") && i + 1usize < total {
             i = i + 1usize
             linker_cmd = String.from_str(argv[i] as str)
@@ -627,7 +629,7 @@ fn main(argc: i32, argv: *raw *raw u8) -> i32 {
     let opts = parse_cli_args(argc, argv)
 
     if opts.show_version {
-        println("radc 0.2.5 (self-hosted x86_64-linux)")
+        println("radc 0.2.6 (self-hosted x86_64-linux)")
         return 0
     }
 
@@ -778,6 +780,8 @@ fn main(argc: i32, argv: *raw *raw u8) -> i32 {
         lambda_counter: 0i64,
         enum_variant_ctors: Vec.new(),
         enum_variant_arities: Vec.new(),
+        labeled_loop_ids: Vec.new(),
+        labeled_loop_names: Vec.new(),
     }
     parser.enum_names.push(String.from_str("Option"))
     parser.enum_names.push(String.from_str("Result"))
@@ -921,7 +925,7 @@ fn main(argc: i32, argv: *raw *raw u8) -> i32 {
         return 1
     }
 
-    if !opts.compile_only && !opts.test_mode && !opts.emit_llvm && !opts.check_only {
+    if !opts.compile_only && !opts.test_mode && !opts.emit_llvm && !opts.check_only && !str_starts_with(opts.target_triple.as_ptr() as str, "wasm32") {
         var has_main_entry = false
         var fi = 0usize
         while fi < parser.functions.len {
@@ -969,6 +973,9 @@ fn main(argc: i32, argv: *raw *raw u8) -> i32 {
         fn_defer_metas: Vec.new(),
         pending_defer_thunks: Vec.new(),
         closure_metas: Vec.new(),
+        loop_label_names: Vec.new(),
+        scope_var_names: Vec.new(),
+        scope_var_types: Vec.new(),
     }
     codegen.parser.filename = main_src
     let ir = codegen.generate()

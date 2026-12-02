@@ -1,0 +1,225 @@
+// ==============================================================================
+// Rad Standard Library: SemVer 2.0.0 Parser & Comparator (std/semver)
+// ==============================================================================
+
+fn semver_str_len(s: str) -> usize {
+    let p = s as *raw u8
+    var n = 0usize
+    while p[n] != 0u8 {
+        n = n + 1usize
+    }
+    return n
+}
+
+fn semver_is_digit(b: u8) -> bool {
+    return b >= 48u8 && b <= 57u8
+}
+
+fn semver_trim_slice(s: str) -> String {
+    let p = s as *raw u8
+    let len = semver_str_len(s)
+    var st: usize = 0usize
+    while st < len && (p[st] == 32u8 || p[st] == 9u8) {
+        st += 1usize
+    }
+    var en = len
+    while en > st && (p[en - 1usize] == 32u8 || p[en - 1usize] == 9u8) {
+        en -= 1usize
+    }
+    var out = String.new()
+    var i = st
+    while i < en {
+        out.push_byte(p[i])
+        i += 1usize
+    }
+    return out
+}
+
+fn semver_cmp_str(a: str, b: str) -> i32 {
+    let pa = a as *raw u8
+    let pb = b as *raw u8
+    let la = semver_str_len(a)
+    let lb = semver_str_len(b)
+    var minl = la
+    if lb < minl { minl = lb }
+    var i: usize = 0usize
+    while i < minl {
+        if pa[i] < pb[i] { return -1 }
+        if pa[i] > pb[i] { return 1 }
+        i += 1usize
+    }
+    if la < lb { return -1 }
+    if la > lb { return 1 }
+    return 0
+}
+
+pub struct Version {
+    pub major: u64,
+    pub minor: u64,
+    pub patch: u64,
+    pub pre: String,
+}
+
+impl Version {
+    pub fn new(major: u64, minor: u64, patch: u64) -> Version {
+        return Version { major: major, minor: minor, patch: patch, pre: String.new() }
+    }
+
+    pub fn parse(raw_s: str) -> Option<Version> {
+        let trimmed = semver_trim_slice(raw_s)
+        let s = trimmed.as_ptr() as str
+        let p = s as *raw u8
+        let len = semver_str_len(s)
+        var i: usize = 0usize
+        if len == 0usize { return Option::None }
+        if p[0usize] == 118u8 || p[0usize] == 86u8 { // optional leading 'v'
+            i = 1usize
+        }
+
+        if i >= len || !semver_is_digit(p[i]) { return Option::None }
+        var major: u64 = 0u64
+        while i < len && semver_is_digit(p[i]) {
+            major = major * 10u64 + ((p[i] - 48u8) as u64)
+            i += 1usize
+        }
+
+        var minor: u64 = 0u64
+        var patch: u64 = 0u64
+        if i < len && p[i] == 46u8 {
+            i += 1usize
+            if i >= len || !semver_is_digit(p[i]) { return Option::None }
+            while i < len && semver_is_digit(p[i]) {
+                minor = minor * 10u64 + ((p[i] - 48u8) as u64)
+                i += 1usize
+            }
+        }
+        if i < len && p[i] == 46u8 {
+            i += 1usize
+            if i >= len || !semver_is_digit(p[i]) { return Option::None }
+            while i < len && semver_is_digit(p[i]) {
+                patch = patch * 10u64 + ((p[i] - 48u8) as u64)
+                i += 1usize
+            }
+        }
+
+        var pre = String.new()
+        if i < len && p[i] == 45u8 { // '-' prerelease
+            i += 1usize
+            while i < len && p[i] != 43u8 {
+                pre.push_byte(p[i])
+                i += 1usize
+            }
+        }
+        // Ignore optional '+' build metadata during comparison parse
+        return Option::Some(Version { major: major, minor: minor, patch: patch, pre: pre })
+    }
+
+    pub fn compare(self, other: Version) -> i32 {
+        if self.major < other.major { return -1 }
+        if self.major > other.major { return 1 }
+        if self.minor < other.minor { return -1 }
+        if self.minor > other.minor { return 1 }
+        if self.patch < other.patch { return -1 }
+        if self.patch > other.patch { return 1 }
+        let a_empty = self.pre.len() == 0usize
+        let b_empty = other.pre.len() == 0usize
+        if a_empty && !b_empty { return 1 }
+        if !a_empty && b_empty { return -1 }
+        if a_empty && b_empty { return 0 }
+        return semver_cmp_str(self.pre.as_ptr() as str, other.pre.as_ptr() as str)
+    }
+
+    pub fn to_string(self) -> String {
+        if self.pre.len() > 0usize {
+            return f"{self.major}.{self.minor}.{self.patch}-{self.pre.as_ptr() as str}"
+        }
+        return f"{self.major}.{self.minor}.{self.patch}"
+    }
+
+    pub fn matches_clause(self, clause_raw: str) -> bool {
+        let trimmed = semver_trim_slice(clause_raw)
+        let c = trimmed.as_ptr() as str
+        let p = c as *raw u8
+        let len = semver_str_len(c)
+        if len == 0usize || (len == 1usize && p[0usize] == 42u8) { // '*'
+            return true
+        }
+        if p[0usize] == 94u8 { // '^' caret compatibility
+            let base_opt = Version::parse((c as usize + 1usize) as str)
+            if let Option::Some(base) = base_opt {
+                if self.compare(base) < 0 { return false }
+                if base.major > 0u64 {
+                    return self.major == base.major
+                }
+                if base.minor > 0u64 {
+                    return self.major == 0u64 && self.minor == base.minor
+                }
+                return self.major == 0u64 && self.minor == 0u64 && self.patch == base.patch
+            }
+            return false
+        }
+        if p[0usize] == 126u8 { // '~' tilde patch compatibility
+            let base_opt = Version::parse((c as usize + 1usize) as str)
+            if let Option::Some(base) = base_opt {
+                return self.compare(base) >= 0 && self.major == base.major && self.minor == base.minor
+            }
+            return false
+        }
+        if len >= 2usize && p[0usize] == 62u8 && p[1usize] == 61u8 { // '>='
+            if let Option::Some(base) = Version::parse((c as usize + 2usize) as str) {
+                return self.compare(base) >= 0
+            }
+            return false
+        }
+        if len >= 2usize && p[0usize] == 60u8 && p[1usize] == 61u8 { // '<='
+            if let Option::Some(base) = Version::parse((c as usize + 2usize) as str) {
+                return self.compare(base) <= 0
+            }
+            return false
+        }
+        if p[0usize] == 62u8 { // '>'
+            if let Option::Some(base) = Version::parse((c as usize + 1usize) as str) {
+                return self.compare(base) > 0
+            }
+            return false
+        }
+        if p[0usize] == 60u8 { // '<'
+            if let Option::Some(base) = Version::parse((c as usize + 1usize) as str) {
+                return self.compare(base) < 0
+            }
+            return false
+        }
+        if p[0usize] == 61u8 { // '='
+            if let Option::Some(base) = Version::parse((c as usize + 1usize) as str) {
+                return self.compare(base) == 0
+            }
+            return false
+        }
+        if let Option::Some(base) = Version::parse(c) {
+            return self.compare(base) == 0
+        }
+        return false
+    }
+
+    pub fn satisfies(self, req: str) -> bool {
+        let p = req as *raw u8
+        let len = semver_str_len(req)
+        var cur = String.new()
+        var i: usize = 0usize
+        while i <= len {
+            let at_end = i == len
+            if at_end || p[i] == 44u8 { // ',' separates range clauses
+                if cur.len() > 0usize {
+                    if !self.matches_clause(cur.as_ptr() as str) {
+                        return false
+                    }
+                    cur = String.new()
+                }
+            } else {
+                cur.push_byte(p[i])
+            }
+            i += 1usize
+        }
+        return true
+    }
+}

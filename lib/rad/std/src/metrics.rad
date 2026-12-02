@@ -1,0 +1,176 @@
+// ==============================================================================
+// Rad Standard Library: Prometheus-Compatible Telemetry Metrics (std/metrics)
+// ==============================================================================
+
+pub struct MetricCounter {
+    pub name: String,
+    pub help: String,
+    pub value: u64,
+}
+
+impl MetricCounter {
+    pub fn new(name: str, help: str = "") -> MetricCounter {
+        return MetricCounter {
+            name: String.from_str(name),
+            help: String.from_str(help),
+            value: 0u64,
+        }
+    }
+
+    pub fn inc(var self) {
+        self.value += 1u64
+    }
+
+    pub fn add(var self, delta: u64) {
+        self.value += delta
+    }
+
+    pub fn get(self) -> u64 {
+        return self.value
+    }
+}
+
+pub struct MetricGauge {
+    pub name: String,
+    pub help: String,
+    pub value: f64,
+}
+
+impl MetricGauge {
+    pub fn new(name: str, help: str = "") -> MetricGauge {
+        return MetricGauge {
+            name: String.from_str(name),
+            help: String.from_str(help),
+            value: 0.0,
+        }
+    }
+
+    pub fn set(var self, v: f64) {
+        self.value = v
+    }
+
+    pub fn inc(var self, delta: f64 = 1.0) {
+        self.value += delta
+    }
+
+    pub fn dec(var self, delta: f64 = 1.0) {
+        self.value -= delta
+    }
+
+    pub fn get(self) -> f64 {
+        return self.value
+    }
+}
+
+pub struct MetricHistogram {
+    pub name: String,
+    pub help: String,
+    pub bounds: Vec<f64>,
+    pub counts: Vec<u64>,
+    pub total_count: u64,
+    pub total_sum: f64,
+}
+
+impl MetricHistogram {
+    pub fn new(name: str, bounds: Vec<f64>, help: str = "") -> MetricHistogram {
+        var counts: Vec<u64> = Vec.new()
+        var i: usize = 0usize
+        while i < bounds.len {
+            counts.push(0u64)
+            i += 1usize
+        }
+        return MetricHistogram {
+            name: String.from_str(name),
+            help: String.from_str(help),
+            bounds: bounds,
+            counts: counts,
+            total_count: 0u64,
+            total_sum: 0.0,
+        }
+    }
+
+    pub fn observe(var self, val: f64) {
+        self.total_count += 1u64
+        self.total_sum += val
+        var i: usize = 0usize
+        while i < self.bounds.len {
+            if val <= self.bounds.ptr[i] {
+                self.counts.ptr[i] += 1u64
+            }
+            i += 1usize
+        }
+    }
+}
+
+pub struct MetricsRegistry {
+    pub counters: Vec<MetricCounter>,
+    pub gauges: Vec<MetricGauge>,
+    pub histograms: Vec<MetricHistogram>,
+}
+
+impl MetricsRegistry {
+    pub fn new() -> MetricsRegistry {
+        return MetricsRegistry {
+            counters: Vec.new(),
+            gauges: Vec.new(),
+            histograms: Vec.new(),
+        }
+    }
+
+    pub fn add_counter(var self, c: MetricCounter) {
+        self.counters.push(c)
+    }
+
+    pub fn add_gauge(var self, g: MetricGauge) {
+        self.gauges.push(g)
+    }
+
+    pub fn add_histogram(var self, h: MetricHistogram) {
+        self.histograms.push(h)
+    }
+
+    pub fn export_prometheus(self) -> String {
+        var out = String.new()
+        var ci: usize = 0usize
+        while ci < self.counters.len {
+            let c = self.counters.ptr[ci]
+            let n = c.name.as_ptr() as str
+            if c.help.len() > 0usize {
+                out.push_str(f"# HELP {n} {c.help.as_ptr() as str}\n".as_ptr() as str)
+            }
+            out.push_str(f"# TYPE {n} counter\n{n} {c.value}\n".as_ptr() as str)
+            ci += 1usize
+        }
+        var gi: usize = 0usize
+        while gi < self.gauges.len {
+            let g = self.gauges.ptr[gi]
+            let n = g.name.as_ptr() as str
+            if g.help.len() > 0usize {
+                out.push_str(f"# HELP {n} {g.help.as_ptr() as str}\n".as_ptr() as str)
+            }
+            out.push_str(f"# TYPE {n} gauge\n{n} {g.value}\n".as_ptr() as str)
+            gi += 1usize
+        }
+        var hi: usize = 0usize
+        while hi < self.histograms.len {
+            let h = self.histograms.ptr[hi]
+            let n = h.name.as_ptr() as str
+            if h.help.len() > 0usize {
+                out.push_str(f"# HELP {n} {h.help.as_ptr() as str}\n".as_ptr() as str)
+            }
+            out.push_str(f"# TYPE {n} histogram\n".as_ptr() as str)
+            var bi: usize = 0usize
+            while bi < h.bounds.len {
+                let le = h.bounds.ptr[bi]
+                let cnt = h.counts.ptr[bi]
+                out.push_str(f"{n}_bucket{{le=\"{le}\"}} {cnt}\n".as_ptr() as str)
+                bi += 1usize
+            }
+            out.push_str(f"{n}_bucket{{le=\"+Inf\"}} {h.total_count}\n".as_ptr() as str)
+            out.push_str(f"{n}_sum {h.total_sum}\n".as_ptr() as str)
+            out.push_str(f"{n}_count {h.total_count}\n".as_ptr() as str)
+            hi += 1usize
+        }
+        return out
+    }
+}

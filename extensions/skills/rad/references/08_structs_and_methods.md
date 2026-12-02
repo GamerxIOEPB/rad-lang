@@ -174,3 +174,18 @@ fn main() -> i32 {
     return 0
 }
 ```
+
+---
+
+## 8.6 Field Shorthand, Struct Spread & Destructuring (v0.2.6)
+
+- **Field Init Shorthand**: When variable names match struct fields, write `Point { x, y }` instead of `Point { x: x, y: y }`.
+- **Struct Update / Spread (`..base`)**: Derive a struct while selectively overriding fields:
+  ```rad
+  let p2 = Point { x: 42, ..p1 }
+  ```
+- **Struct & Tuple Destructuring**: Bind fields directly in `let` statements:
+  ```rad
+  let Point { x, y } = p2
+  let (left, right) = pair
+  ```

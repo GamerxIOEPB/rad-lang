@@ -2,7 +2,7 @@
   "name": "rad-utils",
   "displayName": "Rad Utils",
   "description": "Official Rad language support: real-time diagnostics, LSP code completion, go-to-definition, hover, outline, formatting, and syntax highlighting.",
-  "version": "0.2.5",
+  "version": "0.2.6",
   "publisher": "rad-lang",
   "repository": {
     "type": "git",

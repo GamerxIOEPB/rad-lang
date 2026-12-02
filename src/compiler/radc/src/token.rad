@@ -47,6 +47,10 @@ const TOK_FAT_ARROW: i32 = 42  // =>
 const TOK_HASH: i32 = 43       // #
 const TOK_DOTDOT: i32 = 44     // ..
 const TOK_QUESTION: i32 = 45   // ?
+const TOK_DOTDOTEQ: i32 = 46   // ..=
+const TOK_QUESTIONQUESTION: i32 = 47 // ??
+const TOK_PIPEGT: i32 = 48     // |>
+const TOK_LABEL: i32 = 49      // 'label
 const TOK_TRAIT: i32 = 71      // trait
 const TOK_DYN: i32 = 72        // dyn
 const TOK_ASYNC: i32 = 73      // async
@@ -83,6 +87,16 @@ const TOK_AMP: i32 = 67       // &
 const TOK_PIPE: i32 = 68      // |
 const TOK_CARET: i32 = 69     // ^
 const TOK_TILDE: i32 = 70     // ~
+const TOK_PLUSEQ: i32 = 100   // +=
+const TOK_MINUSEQ: i32 = 101  // -=
+const TOK_STAREQ: i32 = 102   // *=
+const TOK_SLASHEQ: i32 = 103  // /=
+const TOK_PERCENTEQ: i32 = 104 // %=
+const TOK_AMPEQ: i32 = 105    // &=
+const TOK_PIPEEQ: i32 = 106   // |=
+const TOK_CARETEQ: i32 = 107  // ^=
+const TOK_SHLEQ: i32 = 108    // <<=
+const TOK_SHREQ: i32 = 109    // >>=
 const TOK_ERROR: i32 = 99     // Lexer error
 
 struct Token {
@@ -96,6 +110,10 @@ struct Token {
 
 fn is_hex_digit(b: u8) -> bool {
     return (b >= 48u8 && b <= 57u8) || (b >= 97u8 && b <= 102u8) || (b >= 65u8 && b <= 70u8)
+}
+
+fn is_octal_digit(b: u8) -> bool {
+    return b >= 48u8 && b <= 55u8
 }
 
 fn hex_val(b: u8) -> u8 {
@@ -169,7 +187,74 @@ fn lex_source(src: String) -> Vec<Token> {
             let tok_line = cur_line + 0i64
             let tok_col = cur_col + 0i64
 
-            if (ch == 102u8 && i + 1usize < len && p[i + 1usize] == 34u8) || ch == 34u8 { // f"..." or "..."
+            var is_raw_str = false
+            var raw_hashes = 0usize
+            if ch == 114u8 && i + 1usize < len {
+                var rj = i + 1usize
+                while rj < len && p[rj] == 35u8 {
+                    raw_hashes = raw_hashes + 1usize
+                    rj = rj + 1usize
+                }
+                if rj < len && p[rj] == 34u8 {
+                    is_raw_str = true
+                }
+            }
+
+            if is_raw_str {
+                i = i + 1usize + raw_hashes + 1usize // skip 'r' + '#' * raw_hashes + '"'
+                cur_col = cur_col + 1i64 + (raw_hashes as i64) + 1i64
+                var raw_lit = String.new()
+                var raw_closed = false
+                while i < len {
+                    if p[i] == 34u8 {
+                        var match_h = true
+                        var hk = 0usize
+                        while hk < raw_hashes {
+                            if i + 1usize + hk >= len || p[i + 1usize + hk] != 35u8 {
+                                match_h = false
+                                break
+                            }
+                            hk = hk + 1usize
+                        }
+                        if match_h {
+                            i = i + 1usize + raw_hashes
+                            cur_col = cur_col + 1i64 + (raw_hashes as i64)
+                            raw_closed = true
+                            break
+                        }
+                    }
+                    let rc = p[i]
+                    raw_lit.push_byte(rc)
+                    if rc == 10u8 {
+                        cur_line = cur_line + 1i64
+                        cur_col = 1i64
+                    } else {
+                        cur_col = cur_col + 1i64
+                    }
+                    i = i + 1usize
+                }
+                if raw_closed {
+                    raw_lit.push_byte(0u8)
+                    let tok_len = (cur_col - tok_col) as i64
+                    tokens.push(Token {
+                        kind: TOK_STR,
+                        text: raw_lit,
+                        int_val: 0i64,
+                        line: tok_line,
+                        col: tok_col,
+                        len: tok_len,
+                    })
+                } else {
+                    tokens.push(Token {
+                        kind: TOK_ERROR,
+                        text: String.from_str("E0002: unterminated raw string literal"),
+                        int_val: 0i64,
+                        line: tok_line,
+                        col: tok_col,
+                        len: (cur_col - tok_col) as i64,
+                    })
+                }
+            } else if (ch == 102u8 && i + 1usize < len && p[i + 1usize] == 34u8) || ch == 34u8 { // f"..." or "..."
                 var is_fstring = false
                 if ch == 102u8 {
                     is_fstring = true
@@ -377,6 +462,22 @@ fn lex_source(src: String) -> Vec<Token> {
                         cur_col = cur_col + 1i64
                     }
                     tok_val = bin_val
+                } else if ch == 48u8 && i + 1usize < len && (p[i + 1usize] == 111u8 || p[i + 1usize] == 79u8) {
+                    // Octal: 0o... or 0O...
+                    i = i + 2usize
+                    cur_col = cur_col + 2i64
+                    num_str.push_byte(48u8)
+                    num_str.push_byte(111u8)
+                    var oct_val = 0i64
+                    while i < len && (is_octal_digit(p[i]) || p[i] == 95u8) {
+                        if p[i] != 95u8 {
+                            oct_val = (oct_val * 8i64) + ((p[i] - 48u8) as i64)
+                            num_str.push_byte(p[i])
+                        }
+                        i = i + 1usize
+                        cur_col = cur_col + 1i64
+                    }
+                    tok_val = oct_val
                 } else {
                     // Decimal
                     while i < len && (is_digit(p[i]) || p[i] == 95u8) {
@@ -473,9 +574,33 @@ fn lex_source(src: String) -> Vec<Token> {
                     col: tok_col,
                     len: tok_len,
                 })
-            } else if ch == 39u8 { // '\'' char literal
+            } else if ch == 39u8 { // '\'' char literal OR 'label
                 i = i + 1usize
                 cur_col = cur_col + 1i64
+                var is_loop_label = false
+                if i < len && is_alpha(p[i]) {
+                    if i + 1usize >= len || p[i + 1usize] != 39u8 {
+                        is_loop_label = true
+                    }
+                }
+                if is_loop_label {
+                    var lbl_name = String.new()
+                    while i < len && is_alnum(p[i]) {
+                        lbl_name.push_byte(p[i])
+                        i = i + 1usize
+                        cur_col = cur_col + 1i64
+                    }
+                    lbl_name.push_byte(0u8)
+                    let tok_len = (cur_col - tok_col) as i64
+                    tokens.push(Token {
+                        kind: TOK_LABEL,
+                        text: lbl_name,
+                        int_val: 0i64,
+                        line: tok_line,
+                        col: tok_col,
+                        len: tok_len,
+                    })
+                } else {
                 var char_val = 0i64
                 var closed = false
                 if i < len && p[i] != 39u8 && p[i] != 10u8 {
@@ -526,6 +651,7 @@ fn lex_source(src: String) -> Vec<Token> {
                         len: tok_len,
                     })
                 }
+                }
             } else {
                 var k = 0
                 var tok_op_len = 1i64
@@ -555,7 +681,12 @@ fn lex_source(src: String) -> Vec<Token> {
                 } else if ch == 59u8 {
                     k = TOK_SEMI
                 } else if ch == 46u8 {
-                    if i + 1usize < len && p[i + 1usize] == 46u8 { // ..
+                    if i + 2usize < len && p[i + 1usize] == 46u8 && p[i + 2usize] == 61u8 { // ..=
+                        k = TOK_DOTDOTEQ
+                        tok_op_len = 3i64
+                        i = i + 2usize
+                        cur_col = cur_col + 2i64
+                    } else if i + 1usize < len && p[i + 1usize] == 46u8 { // ..
                         k = TOK_DOTDOT
                         tok_op_len = 2i64
                         i = i + 1usize
@@ -564,16 +695,49 @@ fn lex_source(src: String) -> Vec<Token> {
                         k = TOK_DOT
                     }
                 } else if ch == 43u8 {
-                    k = TOK_PLUS
+                    if i + 1usize < len && p[i + 1usize] == 61u8 { // +=
+                        k = TOK_PLUSEQ
+                        tok_op_len = 2i64
+                        i = i + 1usize
+                        cur_col = cur_col + 1i64
+                    } else {
+                        k = TOK_PLUS
+                    }
                 } else if ch == 42u8 {
-                    k = TOK_STAR
+                    if i + 1usize < len && p[i + 1usize] == 61u8 { // *=
+                        k = TOK_STAREQ
+                        tok_op_len = 2i64
+                        i = i + 1usize
+                        cur_col = cur_col + 1i64
+                    } else {
+                        k = TOK_STAR
+                    }
                 } else if ch == 47u8 {
-                    k = TOK_SLASH
+                    if i + 1usize < len && p[i + 1usize] == 61u8 { // /=
+                        k = TOK_SLASHEQ
+                        tok_op_len = 2i64
+                        i = i + 1usize
+                        cur_col = cur_col + 1i64
+                    } else {
+                        k = TOK_SLASH
+                    }
                 } else if ch == 37u8 {
-                    k = TOK_PERCENT
+                    if i + 1usize < len && p[i + 1usize] == 61u8 { // %=
+                        k = TOK_PERCENTEQ
+                        tok_op_len = 2i64
+                        i = i + 1usize
+                        cur_col = cur_col + 1i64
+                    } else {
+                        k = TOK_PERCENT
+                    }
                 } else if ch == 45u8 {
                     if i + 1usize < len && p[i + 1usize] == 62u8 { // ->
                         k = TOK_ARROW
+                        tok_op_len = 2i64
+                        i = i + 1usize
+                        cur_col = cur_col + 1i64
+                    } else if i + 1usize < len && p[i + 1usize] == 61u8 { // -=
+                        k = TOK_MINUSEQ
                         tok_op_len = 2i64
                         i = i + 1usize
                         cur_col = cur_col + 1i64
@@ -582,8 +746,15 @@ fn lex_source(src: String) -> Vec<Token> {
                     }
                 } else if ch == 35u8 { // '#'
                     k = TOK_HASH
-                } else if ch == 63u8 { // '?'
-                    k = TOK_QUESTION
+                } else if ch == 63u8 { // '?' or '??'
+                    if i + 1usize < len && p[i + 1usize] == 63u8 { // ??
+                        k = TOK_QUESTIONQUESTION
+                        tok_op_len = 2i64
+                        i = i + 1usize
+                        cur_col = cur_col + 1i64
+                    } else {
+                        k = TOK_QUESTION
+                    }
                 } else if ch == 61u8 {
                     if i + 1usize < len && p[i + 1usize] == 61u8 { // ==
                         k = TOK_EQEQ
@@ -608,7 +779,12 @@ fn lex_source(src: String) -> Vec<Token> {
                         k = TOK_NOT
                     }
                 } else if ch == 60u8 {
-                    if i + 1usize < len && p[i + 1usize] == 60u8 { // <<
+                    if i + 2usize < len && p[i + 1usize] == 60u8 && p[i + 2usize] == 61u8 { // <<=
+                        k = TOK_SHLEQ
+                        tok_op_len = 3i64
+                        i = i + 2usize
+                        cur_col = cur_col + 2i64
+                    } else if i + 1usize < len && p[i + 1usize] == 60u8 { // <<
                         k = TOK_SHL
                         tok_op_len = 2i64
                         i = i + 1usize
@@ -622,7 +798,12 @@ fn lex_source(src: String) -> Vec<Token> {
                         k = TOK_LT
                     }
                 } else if ch == 62u8 {
-                    if i + 1usize < len && p[i + 1usize] == 62u8 { // >>
+                    if i + 2usize < len && p[i + 1usize] == 62u8 && p[i + 2usize] == 61u8 { // >>=
+                        k = TOK_SHREQ
+                        tok_op_len = 3i64
+                        i = i + 2usize
+                        cur_col = cur_col + 2i64
+                    } else if i + 1usize < len && p[i + 1usize] == 62u8 { // >>
                         k = TOK_SHR
                         tok_op_len = 2i64
                         i = i + 1usize
@@ -641,6 +822,11 @@ fn lex_source(src: String) -> Vec<Token> {
                         tok_op_len = 2i64
                         i = i + 1usize
                         cur_col = cur_col + 1i64
+                    } else if i + 1usize < len && p[i + 1usize] == 61u8 { // &=
+                        k = TOK_AMPEQ
+                        tok_op_len = 2i64
+                        i = i + 1usize
+                        cur_col = cur_col + 1i64
                     } else {
                         k = TOK_AMP
                     }
@@ -650,11 +836,28 @@ fn lex_source(src: String) -> Vec<Token> {
                         tok_op_len = 2i64
                         i = i + 1usize
                         cur_col = cur_col + 1i64
+                    } else if i + 1usize < len && p[i + 1usize] == 62u8 { // |>
+                        k = TOK_PIPEGT
+                        tok_op_len = 2i64
+                        i = i + 1usize
+                        cur_col = cur_col + 1i64
+                    } else if i + 1usize < len && p[i + 1usize] == 61u8 { // |=
+                        k = TOK_PIPEEQ
+                        tok_op_len = 2i64
+                        i = i + 1usize
+                        cur_col = cur_col + 1i64
                     } else {
                         k = TOK_PIPE
                     }
-                } else if ch == 94u8 { // ^
-                    k = TOK_CARET
+                } else if ch == 94u8 { // ^ or ^=
+                    if i + 1usize < len && p[i + 1usize] == 61u8 { // ^=
+                        k = TOK_CARETEQ
+                        tok_op_len = 2i64
+                        i = i + 1usize
+                        cur_col = cur_col + 1i64
+                    } else {
+                        k = TOK_CARET
+                    }
                 } else if ch == 126u8 { // ~
                     k = TOK_TILDE
                 }

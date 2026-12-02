@@ -4,6 +4,20 @@ import token;
 import ast;
 
 impl Parser {
+    fn compound_op_to_binop(self, tok_k: i32) -> i32 {
+        if tok_k == TOK_PLUSEQ { return TOK_PLUS }
+        if tok_k == TOK_MINUSEQ { return TOK_MINUS }
+        if tok_k == TOK_STAREQ { return TOK_STAR }
+        if tok_k == TOK_SLASHEQ { return TOK_SLASH }
+        if tok_k == TOK_PERCENTEQ { return TOK_PERCENT }
+        if tok_k == TOK_AMPEQ { return TOK_AMP }
+        if tok_k == TOK_PIPEEQ { return TOK_PIPE }
+        if tok_k == TOK_CARETEQ { return TOK_CARET }
+        if tok_k == TOK_SHLEQ { return TOK_SHL }
+        if tok_k == TOK_SHREQ { return TOK_SHR }
+        return 0
+    }
+
     fn parse_stmt(var self) -> usize {
         let start_pos = self.pos
         var res_id = 0usize
@@ -13,6 +27,19 @@ impl Parser {
         let stmt_l = self.cur_tok_line()
         let stmt_c = self.cur_tok_col()
         let k = self.peek_kind()
+        if k == TOK_LABEL && self.peek_next_kind() == TOK_COLON {
+            let lbl_text = String.from_str(self.peek_text())
+            self.advance() // skip 'label
+            self.advance() // skip :
+            let nk = self.peek_kind()
+            if nk != TOK_WHILE && nk != TOK_LOOP && nk != TOK_FOR {
+                self.report_error("E0014", "loop label can only be attached to 'while', 'for', or 'loop'", stmt_l, stmt_c)
+                return self.parse_stmt()
+            }
+            let loop_st = self.parse_stmt()
+            self.record_loop_label(loop_st, lbl_text.as_ptr() as str)
+            return loop_st
+        }
         if k == TOK_LBRACE {
             self.advance() // skip '{'
             let bstmts = self.parse_block_stmts()
@@ -179,6 +206,123 @@ impl Parser {
                 }
                 return tmp_let
             }
+            var is_struct_destr = false
+            if self.peek_next_kind() == TOK_IDENT && self.pos + 2usize < self.tokens.len && self.tokens.ptr[self.pos + 2usize].kind == TOK_LBRACE {
+                let sname_p: *raw u8 = self.tokens.ptr[self.pos + 1usize].text.as_ptr()
+                if (sname_p as usize) != 0usize && str_len(sname_p as str) > 0usize {
+                    if sname_p[0usize] >= 65u8 && sname_p[0usize] <= 90u8 {
+                        is_struct_destr = true
+                    }
+                }
+            }
+            if is_struct_destr {
+                self.advance() // skip let / var
+                let _st_ty = String.from_str(self.peek_text())
+                self.advance() // skip StructName
+                self.advance() // skip {
+                var field_names = Vec.new()
+                var local_names = Vec.new()
+                while self.peek_kind() != TOK_RBRACE && self.peek_kind() != TOK_EOF {
+                    if self.match_tok(TOK_DOTDOT) {
+                        let _tc = self.match_tok(TOK_COMMA)
+                        break
+                    }
+                    let f_name = String.from_str(self.peek_text())
+                    self.match_ident_or_kw()
+                    var l_name = String.from_str(f_name.as_ptr() as str)
+                    if self.match_tok(TOK_COLON) {
+                        l_name = String.from_str(self.peek_text())
+                        self.match_ident_or_kw()
+                    }
+                    field_names.push(f_name)
+                    local_names.push(l_name)
+                    if !self.match_tok(TOK_COMMA) {
+                        break
+                    }
+                }
+                self.expect_tok(TOK_RBRACE, "}")
+                self.expect_tok(TOK_EQ, "=")
+                let init_expr = self.parse_expr(0)
+
+                self.tup_tmp_counter = self.tup_tmp_counter + 1i64
+                var tmp_name = String.new()
+                tmp_name.push_str("__sdestr_tmp_")
+                tmp_name.push_str(int_to_str(self.tup_tmp_counter as i32).as_ptr() as str)
+
+                let tmp_let = self.add_stmt(Stmt {
+                    kind: STMT_LET,
+                    name: tmp_name,
+                    type_name: String.new(),
+                    expr_id: init_expr,
+                    index_expr: 0usize,
+                    then_stmts: Vec.new(),
+                    else_stmts: Vec.new(),
+                    body_stmts: Vec.new(),
+                    stmt_line: stmt_l,
+                    stmt_col: stmt_c,
+                })
+                if field_names.len == 0usize {
+                    return tmp_let
+                }
+                self.extra_stmts.push(tmp_let)
+
+                var fi = 0usize
+                var last_st = 0usize
+                while fi < field_names.len {
+                    let lname = local_names.ptr[fi].as_ptr() as str
+                    let fname = field_names.ptr[fi].as_ptr() as str
+                    if !str_eq(lname, "_") {
+                        let recv_e = self.add_expr(Expr {
+                            kind: EXPR_IDENT,
+                            op: 0,
+                            int_val: 0i64,
+                            str_val: String.from_str(tmp_name.as_ptr() as str),
+                            target_type: String.new(),
+                            left: 0usize,
+                            right: 0usize,
+                            args: Vec.new(),
+                            field_name: String.new(),
+                            expr_line: stmt_l,
+                            expr_col: stmt_c,
+                        })
+                        let fld_access = self.add_expr(Expr {
+                            kind: EXPR_FIELD_ACCESS,
+                            op: 0,
+                            int_val: 0i64,
+                            str_val: String.new(),
+                            target_type: String.new(),
+                            left: recv_e,
+                            right: 0usize,
+                            args: Vec.new(),
+                            field_name: String.from_str(fname),
+                            expr_line: stmt_l,
+                            expr_col: stmt_c,
+                        })
+                        let bind_st = self.add_stmt(Stmt {
+                            kind: s_kind,
+                            name: String.from_str(lname),
+                            type_name: String.new(),
+                            expr_id: fld_access,
+                            index_expr: 0usize,
+                            then_stmts: Vec.new(),
+                            else_stmts: Vec.new(),
+                            body_stmts: Vec.new(),
+                            stmt_line: stmt_l,
+                            stmt_col: stmt_c,
+                        })
+                        if fi + 1usize < field_names.len {
+                            self.extra_stmts.push(bind_st)
+                        } else {
+                            last_st = bind_st
+                        }
+                    }
+                    fi = fi + 1usize
+                }
+                if last_st != 0usize {
+                    return last_st
+                }
+                return tmp_let
+            }
             self.advance()
             let v_name = String.from_str(self.peek_text())
             self.expect_tok(TOK_IDENT, "identifier")
@@ -299,51 +443,245 @@ impl Parser {
             })
         } else if k == TOK_IF {
             self.advance()
-            let cond_id = self.parse_expr(0)
-            self.expect_tok(TOK_LBRACE, "{")
-            let then_stmts = self.parse_block_stmts()
-            self.expect_tok(TOK_RBRACE, "}")
-            var else_stmts = Vec.new()
-            if self.match_tok(TOK_ELSE) {
-                if self.peek_kind() == TOK_IF {
-                    let elif_st = self.parse_stmt()
-                    else_stmts.push(elif_st)
-                } else {
-                    let _lb = self.expect_tok(TOK_LBRACE, "{")
-                    else_stmts = self.parse_block_stmts()
-                    let _rb = self.expect_tok(TOK_RBRACE, "}")
+            if self.peek_kind() == TOK_LET {
+                self.advance() // skip 'let'
+                let pat_expr = self.parse_expr(0)
+                self.expect_tok(TOK_EQ, "=")
+                let scrutinee_expr = self.parse_expr(0)
+                self.expect_tok(TOK_LBRACE, "{")
+                let body_stmts = self.parse_block_stmts()
+                self.expect_tok(TOK_RBRACE, "}")
+                var else_stmts = Vec.new()
+                if self.match_tok(TOK_ELSE) {
+                    if self.peek_kind() == TOK_IF {
+                        let elif_st = self.parse_stmt()
+                        else_stmts.push(elif_st)
+                    } else {
+                        let _lb = self.expect_tok(TOK_LBRACE, "{")
+                        else_stmts = self.parse_block_stmts()
+                        let _rb = self.expect_tok(TOK_RBRACE, "}")
+                    }
                 }
+                self.tup_tmp_counter = self.tup_tmp_counter + 1i64
+                var tmp_name = String.new()
+                tmp_name.push_str("__iflet_tmp_")
+                tmp_name.push_str(int_to_str(self.tup_tmp_counter as i32).as_ptr() as str)
+                let tmp_decl = self.add_stmt(Stmt {
+                    kind: STMT_LET,
+                    name: tmp_name,
+                    type_name: String.new(),
+                    expr_id: scrutinee_expr,
+                    index_expr: 0usize,
+                    then_stmts: Vec.new(),
+                    else_stmts: Vec.new(),
+                    body_stmts: Vec.new(),
+                    stmt_line: stmt_l,
+                    stmt_col: stmt_c,
+                })
+                self.extra_stmts.push(tmp_decl)
+                let target_ident = self.add_expr(Expr {
+                    kind: EXPR_IDENT,
+                    op: 0,
+                    int_val: 0i64,
+                    str_val: tmp_name,
+                    target_type: String.new(),
+                    left: 0usize,
+                    right: 0usize,
+                    args: Vec.new(),
+                    field_name: String.new(),
+                    expr_line: stmt_l,
+                    expr_col: stmt_c,
+                })
+                var bind_stmts = Vec.new()
+                let cond_id = self.parse_let_pattern_to_cond_and_binds(pat_expr, target_ident, stmt_l, stmt_c, bind_stmts)
+                var combined_then = Vec.new()
+                var bi = 0usize
+                while bi < bind_stmts.len {
+                    combined_then.push(bind_stmts.ptr[bi])
+                    bi = bi + 1usize
+                }
+                bi = 0usize
+                while bi < body_stmts.len {
+                    combined_then.push(body_stmts.ptr[bi])
+                    bi = bi + 1usize
+                }
+                res_id = self.add_stmt(Stmt {
+                    kind: STMT_IF,
+                    name: String.new(),
+                    type_name: String.new(),
+                    expr_id: cond_id,
+                    index_expr: 0usize,
+                    then_stmts: combined_then,
+                    else_stmts: else_stmts,
+                    body_stmts: Vec.new(),
+                    stmt_line: stmt_l,
+                    stmt_col: stmt_c,
+                })
+            } else {
+                let cond_id = self.parse_expr(0)
+                self.expect_tok(TOK_LBRACE, "{")
+                let then_stmts = self.parse_block_stmts()
+                self.expect_tok(TOK_RBRACE, "}")
+                var else_stmts = Vec.new()
+                if self.match_tok(TOK_ELSE) {
+                    if self.peek_kind() == TOK_IF {
+                        let elif_st = self.parse_stmt()
+                        else_stmts.push(elif_st)
+                    } else {
+                        let _lb = self.expect_tok(TOK_LBRACE, "{")
+                        else_stmts = self.parse_block_stmts()
+                        let _rb = self.expect_tok(TOK_RBRACE, "}")
+                    }
+                }
+                res_id = self.add_stmt(Stmt {
+                    kind: STMT_IF,
+                    name: String.new(),
+                    type_name: String.new(),
+                    expr_id: cond_id,
+                    index_expr: 0usize,
+                    then_stmts: then_stmts,
+                    else_stmts: else_stmts,
+                    body_stmts: Vec.new(),
+                    stmt_line: stmt_l,
+                    stmt_col: stmt_c,
+                })
             }
-            res_id = self.add_stmt(Stmt {
-                kind: STMT_IF,
-                name: String.new(),
-                type_name: String.new(),
-                expr_id: cond_id,
-                index_expr: 0usize,
-                then_stmts: then_stmts,
-                else_stmts: else_stmts,
-                body_stmts: Vec.new(),
-                stmt_line: stmt_l,
-                stmt_col: stmt_c,
-            })
         } else if k == TOK_WHILE {
             self.advance()
-            let cond_id = self.parse_expr(0)
-            self.expect_tok(TOK_LBRACE, "{")
-            let body_stmts = self.parse_block_stmts()
-            self.expect_tok(TOK_RBRACE, "}")
-            res_id = self.add_stmt(Stmt {
-                kind: STMT_WHILE,
-                name: String.new(),
-                type_name: String.new(),
-                expr_id: cond_id,
-                index_expr: 0usize,
-                then_stmts: Vec.new(),
-                else_stmts: Vec.new(),
-                body_stmts: body_stmts,
-                stmt_line: stmt_l,
-                stmt_col: stmt_c,
-            })
+            if self.peek_kind() == TOK_LET {
+                self.advance() // skip 'let'
+                let pat_expr = self.parse_expr(0)
+                self.expect_tok(TOK_EQ, "=")
+                let scrutinee_expr = self.parse_expr(0)
+                self.expect_tok(TOK_LBRACE, "{")
+                let user_body = self.parse_block_stmts()
+                self.expect_tok(TOK_RBRACE, "}")
+
+                self.tup_tmp_counter = self.tup_tmp_counter + 1i64
+                var tmp_name = String.new()
+                tmp_name.push_str("__wlet_tmp_")
+                tmp_name.push_str(int_to_str(self.tup_tmp_counter as i32).as_ptr() as str)
+                let tmp_decl = self.add_stmt(Stmt {
+                    kind: STMT_LET,
+                    name: tmp_name,
+                    type_name: String.new(),
+                    expr_id: scrutinee_expr,
+                    index_expr: 0usize,
+                    then_stmts: Vec.new(),
+                    else_stmts: Vec.new(),
+                    body_stmts: Vec.new(),
+                    stmt_line: stmt_l,
+                    stmt_col: stmt_c,
+                })
+                let target_ident = self.add_expr(Expr {
+                    kind: EXPR_IDENT,
+                    op: 0,
+                    int_val: 0i64,
+                    str_val: tmp_name,
+                    target_type: String.new(),
+                    left: 0usize,
+                    right: 0usize,
+                    args: Vec.new(),
+                    field_name: String.new(),
+                    expr_line: stmt_l,
+                    expr_col: stmt_c,
+                })
+                var bind_stmts = Vec.new()
+                let match_cond = self.parse_let_pattern_to_cond_and_binds(pat_expr, target_ident, stmt_l, stmt_c, bind_stmts)
+                let not_cond = self.add_expr(Expr {
+                    kind: EXPR_UNARY,
+                    op: TOK_NOT,
+                    int_val: 0i64,
+                    str_val: String.new(),
+                    target_type: String.from_str("bool"),
+                    left: match_cond,
+                    right: 0usize,
+                    args: Vec.new(),
+                    field_name: String.new(),
+                    expr_line: stmt_l,
+                    expr_col: stmt_c,
+                })
+                var brk_vec = Vec.new()
+                brk_vec.push(self.add_stmt(Stmt {
+                    kind: STMT_BREAK,
+                    name: String.new(),
+                    type_name: String.new(),
+                    expr_id: 0usize,
+                    index_expr: 0usize,
+                    then_stmts: Vec.new(),
+                    else_stmts: Vec.new(),
+                    body_stmts: Vec.new(),
+                    stmt_line: stmt_l,
+                    stmt_col: stmt_c,
+                }))
+                let exit_if = self.add_stmt(Stmt {
+                    kind: STMT_IF,
+                    name: String.new(),
+                    type_name: String.new(),
+                    expr_id: not_cond,
+                    index_expr: 0usize,
+                    then_stmts: brk_vec,
+                    else_stmts: Vec.new(),
+                    body_stmts: Vec.new(),
+                    stmt_line: stmt_l,
+                    stmt_col: stmt_c,
+                })
+                var full_body = Vec.new()
+                full_body.push(tmp_decl)
+                full_body.push(exit_if)
+                var bi = 0usize
+                while bi < bind_stmts.len {
+                    full_body.push(bind_stmts.ptr[bi])
+                    bi = bi + 1usize
+                }
+                bi = 0usize
+                while bi < user_body.len {
+                    full_body.push(user_body.ptr[bi])
+                    bi = bi + 1usize
+                }
+                let true_expr = self.add_expr(Expr {
+                    kind: EXPR_BOOL,
+                    op: 0,
+                    int_val: 1i64,
+                    str_val: String.new(),
+                    target_type: String.from_str("bool"),
+                    left: 0usize,
+                    right: 0usize,
+                    args: Vec.new(),
+                    field_name: String.new(),
+                    expr_line: stmt_l,
+                    expr_col: stmt_c,
+                })
+                res_id = self.add_stmt(Stmt {
+                    kind: STMT_WHILE,
+                    name: String.new(),
+                    type_name: String.new(),
+                    expr_id: true_expr,
+                    index_expr: 0usize,
+                    then_stmts: Vec.new(),
+                    else_stmts: Vec.new(),
+                    body_stmts: full_body,
+                    stmt_line: stmt_l,
+                    stmt_col: stmt_c,
+                })
+            } else {
+                let cond_id = self.parse_expr(0)
+                self.expect_tok(TOK_LBRACE, "{")
+                let body_stmts = self.parse_block_stmts()
+                self.expect_tok(TOK_RBRACE, "}")
+                res_id = self.add_stmt(Stmt {
+                    kind: STMT_WHILE,
+                    name: String.new(),
+                    type_name: String.new(),
+                    expr_id: cond_id,
+                    index_expr: 0usize,
+                    then_stmts: Vec.new(),
+                    else_stmts: Vec.new(),
+                    body_stmts: body_stmts,
+                    stmt_line: stmt_l,
+                    stmt_col: stmt_c,
+                })
+            }
         } else if k == TOK_LOOP {
             self.advance()
             self.expect_tok(TOK_LBRACE, "{")
@@ -502,9 +840,14 @@ impl Parser {
             }
         } else if k == TOK_BREAK {
             self.advance()
+            var brk_lbl = String.new()
+            if self.peek_kind() == TOK_LABEL {
+                brk_lbl = String.from_str(self.peek_text())
+                self.advance()
+            }
             res_id = self.add_stmt(Stmt {
                 kind: STMT_BREAK,
-                name: String.new(),
+                name: brk_lbl,
                 type_name: String.new(),
                 expr_id: 0usize,
                 index_expr: 0usize,
@@ -516,9 +859,14 @@ impl Parser {
             })
         } else if k == TOK_CONTINUE {
             self.advance()
+            var cont_lbl = String.new()
+            if self.peek_kind() == TOK_LABEL {
+                cont_lbl = String.from_str(self.peek_text())
+                self.advance()
+            }
             res_id = self.add_stmt(Stmt {
                 kind: STMT_CONTINUE,
-                name: String.new(),
+                name: cont_lbl,
                 type_name: String.new(),
                 expr_id: 0usize,
                 index_expr: 0usize,
@@ -533,7 +881,203 @@ impl Parser {
             let lhs = self.parse_expr(0)
             let lhs_l = self.exprs.ptr[lhs].expr_line
             let lhs_c = self.exprs.ptr[lhs].expr_col
-            if self.match_tok(TOK_EQ) {
+            let comp_bin = self.compound_op_to_binop(self.peek_kind())
+            if comp_bin != 0 {
+                self.advance() // skip += / -= / ...
+                let rhs_val = self.parse_expr(0)
+                let ep = self.exprs.ptr
+                if ep[lhs].kind == EXPR_IDENT {
+                    let vname = ep[lhs].str_val.as_ptr() as str
+                    var si = self.stmts.len
+                    while si > 0usize {
+                        si = si - 1usize
+                        if str_eq(self.stmts.ptr[si].name.as_ptr() as str, vname) {
+                            if self.stmts.ptr[si].kind == STMT_LET {
+                                var err = String.new()
+                                err.push_str("cannot assign to immutable variable '")
+                                err.push_str(vname)
+                                err.push_str("'")
+                                self.report_error_span("E0021", err.as_ptr() as str, lhs_l, lhs_c, str_len(vname) as i64)
+                            }
+                            break
+                        }
+                    }
+                    let combined_rhs = self.add_expr(Expr {
+                        kind: EXPR_BINARY,
+                        op: comp_bin,
+                        int_val: 0i64,
+                        str_val: String.new(),
+                        target_type: String.new(),
+                        left: lhs,
+                        right: rhs_val,
+                        args: Vec.new(),
+                        field_name: String.new(),
+                        expr_line: lhs_l,
+                        expr_col: lhs_c,
+                    })
+                    res_id = self.add_stmt(Stmt {
+                        kind: STMT_ASSIGN,
+                        name: ep[lhs].str_val,
+                        type_name: String.new(),
+                        expr_id: combined_rhs,
+                        index_expr: 0usize,
+                        then_stmts: Vec.new(),
+                        else_stmts: Vec.new(),
+                        body_stmts: Vec.new(),
+                        stmt_line: lhs_l,
+                        stmt_col: lhs_c,
+                    })
+                } else if ep[lhs].kind == EXPR_INDEX {
+                    self.tup_tmp_counter = self.tup_tmp_counter + 1i64
+                    var idx_tmp = String.new()
+                    idx_tmp.push_str("__cmp_idx_")
+                    idx_tmp.push_str(int_to_str(self.tup_tmp_counter as i32).as_ptr() as str)
+                    let idx_decl = self.add_stmt(Stmt {
+                        kind: STMT_LET,
+                        name: idx_tmp,
+                        type_name: String.new(),
+                        expr_id: ep[lhs].right,
+                        index_expr: 0usize,
+                        then_stmts: Vec.new(),
+                        else_stmts: Vec.new(),
+                        body_stmts: Vec.new(),
+                        stmt_line: lhs_l,
+                        stmt_col: lhs_c,
+                    })
+                    self.extra_stmts.push(idx_decl)
+                    let idx_ref = self.add_expr(Expr {
+                        kind: EXPR_IDENT,
+                        op: 0,
+                        int_val: 0i64,
+                        str_val: idx_tmp,
+                        target_type: String.new(),
+                        left: 0usize,
+                        right: 0usize,
+                        args: Vec.new(),
+                        field_name: String.new(),
+                        expr_line: lhs_l,
+                        expr_col: lhs_c,
+                    })
+                    let safe_lhs_read = self.add_expr(Expr {
+                        kind: EXPR_INDEX,
+                        op: 0,
+                        int_val: 0i64,
+                        str_val: String.new(),
+                        target_type: String.new(),
+                        left: ep[lhs].left,
+                        right: idx_ref,
+                        args: Vec.new(),
+                        field_name: String.new(),
+                        expr_line: lhs_l,
+                        expr_col: lhs_c,
+                    })
+                    let combined_rhs = self.add_expr(Expr {
+                        kind: EXPR_BINARY,
+                        op: comp_bin,
+                        int_val: 0i64,
+                        str_val: String.new(),
+                        target_type: String.new(),
+                        left: safe_lhs_read,
+                        right: rhs_val,
+                        args: Vec.new(),
+                        field_name: String.new(),
+                        expr_line: lhs_l,
+                        expr_col: lhs_c,
+                    })
+                    var arr_sub = Vec.new()
+                    arr_sub.push(ep[lhs].left)
+                    var arr_name = String.new()
+                    if ep[ep[lhs].left].kind == EXPR_IDENT {
+                        arr_name = ep[ep[lhs].left].str_val
+                    }
+                    res_id = self.add_stmt(Stmt {
+                        kind: STMT_ASSIGN_INDEX,
+                        name: arr_name,
+                        type_name: String.new(),
+                        expr_id: combined_rhs,
+                        index_expr: idx_ref,
+                        then_stmts: arr_sub,
+                        else_stmts: Vec.new(),
+                        body_stmts: Vec.new(),
+                        stmt_line: lhs_l,
+                        stmt_col: lhs_c,
+                    })
+                } else if ep[lhs].kind == EXPR_FIELD_ACCESS {
+                    var recv_expr = ep[lhs].left
+                    if ep[recv_expr].kind != EXPR_IDENT {
+                        self.tup_tmp_counter = self.tup_tmp_counter + 1i64
+                        var r_tmp = String.new()
+                        r_tmp.push_str("__cmp_recv_")
+                        r_tmp.push_str(int_to_str(self.tup_tmp_counter as i32).as_ptr() as str)
+                        let r_decl = self.add_stmt(Stmt {
+                            kind: STMT_LET,
+                            name: r_tmp,
+                            type_name: String.new(),
+                            expr_id: recv_expr,
+                            index_expr: 0usize,
+                            then_stmts: Vec.new(),
+                            else_stmts: Vec.new(),
+                            body_stmts: Vec.new(),
+                            stmt_line: lhs_l,
+                            stmt_col: lhs_c,
+                        })
+                        self.extra_stmts.push(r_decl)
+                        recv_expr = self.add_expr(Expr {
+                            kind: EXPR_IDENT,
+                            op: 0,
+                            int_val: 0i64,
+                            str_val: r_tmp,
+                            target_type: String.new(),
+                            left: 0usize,
+                            right: 0usize,
+                            args: Vec.new(),
+                            field_name: String.new(),
+                            expr_line: lhs_l,
+                            expr_col: lhs_c,
+                        })
+                    }
+                    let safe_field_read = self.add_expr(Expr {
+                        kind: EXPR_FIELD_ACCESS,
+                        op: 0,
+                        int_val: 0i64,
+                        str_val: String.new(),
+                        target_type: String.new(),
+                        left: recv_expr,
+                        right: 0usize,
+                        args: Vec.new(),
+                        field_name: ep[lhs].field_name,
+                        expr_line: lhs_l,
+                        expr_col: lhs_c,
+                    })
+                    let combined_rhs = self.add_expr(Expr {
+                        kind: EXPR_BINARY,
+                        op: comp_bin,
+                        int_val: 0i64,
+                        str_val: String.new(),
+                        target_type: String.new(),
+                        left: safe_field_read,
+                        right: rhs_val,
+                        args: Vec.new(),
+                        field_name: String.new(),
+                        expr_line: lhs_l,
+                        expr_col: lhs_c,
+                    })
+                    res_id = self.add_stmt(Stmt {
+                        kind: STMT_ASSIGN_FIELD,
+                        name: ep[lhs].field_name,
+                        type_name: String.new(),
+                        expr_id: combined_rhs,
+                        index_expr: recv_expr,
+                        then_stmts: Vec.new(),
+                        else_stmts: Vec.new(),
+                        body_stmts: Vec.new(),
+                        stmt_line: lhs_l,
+                        stmt_col: lhs_c,
+                    })
+                } else {
+                    self.report_error("E0014", "invalid left-hand side target in compound assignment", lhs_l, lhs_c)
+                }
+            } else if self.match_tok(TOK_EQ) {
                 if self.peek_kind() == TOK_MATCH || (self.peek_kind() == TOK_IDENT && str_eq(self.peek_text(), "match")) {
                     let ep = self.exprs.ptr
                     if ep[lhs].kind == EXPR_IDENT {

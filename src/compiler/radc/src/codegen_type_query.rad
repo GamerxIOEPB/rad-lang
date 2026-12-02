@@ -57,8 +57,46 @@ impl Codegen {
                             return inner_ty
                         }
                     }
+                    if self.parser.exprs.ptr[init_e].kind == EXPR_BINARY && self.parser.exprs.ptr[init_e].op == TOK_QUESTIONQUESTION {
+                        let q_rhs = self.parser.exprs.ptr[init_e].right
+                        if self.is_expr_string_obj(q_rhs) {
+                            return "String"
+                        }
+                        if self.is_expr_str_type(q_rhs) {
+                            return "str"
+                        }
+                        if self.is_expr_float(q_rhs) {
+                            return "f64"
+                        }
+                        let q_st = self.get_expr_struct_name(q_rhs)
+                        if str_len(q_st) > 0usize {
+                            return q_st
+                        }
+                        if !self.is_expr_ptr(q_rhs) {
+                            if self.parser.exprs.ptr[q_rhs].kind == EXPR_BOOL {
+                                return "bool"
+                            }
+                            return "i64"
+                        }
+                    }
                     if self.is_expr_float(init_e) {
                         return "f64"
+                    }
+                    if self.parser.exprs.ptr[init_e].kind == EXPR_INDEX {
+                        let r_id = self.parser.exprs.ptr[init_e].right
+                        if r_id != 0usize && self.parser.exprs.ptr[r_id].kind == EXPR_RANGE {
+                            let b_id = self.parser.exprs.ptr[init_e].left
+                            if self.is_expr_string_obj(b_id) || self.is_expr_str_type(b_id) {
+                                return "String"
+                            }
+                            if self.parser.exprs.ptr[b_id].kind == EXPR_IDENT {
+                                let b_raw = self.get_raw_var_type(self.parser.exprs.ptr[b_id].str_val.as_ptr() as str)
+                                if str_contains(b_raw, "f64") || str_contains(b_raw, "f32") {
+                                    return "[]f64"
+                                }
+                            }
+                            return "[]i64"
+                        }
                     }
                     if self.parser.exprs.ptr[init_e].kind == EXPR_ARRAY_LITERAL {
                         if self.parser.exprs.ptr[init_e].args.len > 0usize {
@@ -650,6 +688,13 @@ impl Codegen {
     }
 
     fn get_raw_var_type(self, vname: str) -> str {
+        var sci = self.scope_var_names.len
+        while sci > 0usize {
+            sci = sci - 1usize
+            if str_eq(self.scope_var_names.ptr[sci].as_ptr() as str, vname) {
+                return self.scope_var_types.ptr[sci].as_ptr() as str
+            }
+        }
         if str_eq(vname, "argv") {
             return "*raw *raw u8"
         }
@@ -680,8 +725,31 @@ impl Codegen {
                     return st_ty
                 }
                 let init_e = self.parser.stmts.ptr[si].expr_id
+                if init_e != 0usize && self.parser.exprs.ptr[init_e].kind == EXPR_BINARY && self.parser.exprs.ptr[init_e].op == TOK_QUESTIONQUESTION {
+                    let q_rhs = self.parser.exprs.ptr[init_e].right
+                    if self.is_expr_string_obj(q_rhs) {
+                        return "String"
+                    }
+                    if self.is_expr_str_type(q_rhs) {
+                        return "str"
+                    }
+                    let q_st = self.get_expr_struct_name(q_rhs)
+                    if str_len(q_st) > 0usize {
+                        return q_st
+                    }
+                }
                 if init_e != 0usize && self.is_expr_float(init_e) {
                     return "f64"
+                }
+                if init_e != 0usize && self.parser.exprs.ptr[init_e].kind == EXPR_INDEX {
+                    let r_id = self.parser.exprs.ptr[init_e].right
+                    if r_id != 0usize && self.parser.exprs.ptr[r_id].kind == EXPR_RANGE {
+                        let b_id = self.parser.exprs.ptr[init_e].left
+                        if self.is_expr_string_obj(b_id) || self.is_expr_str_type(b_id) {
+                            return "String"
+                        }
+                        return "[]i64"
+                    }
                 }
                 if init_e != 0usize && self.parser.exprs.ptr[init_e].kind == EXPR_ARRAY_LITERAL {
                     return "[]i64"

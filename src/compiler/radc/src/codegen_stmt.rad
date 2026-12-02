@@ -131,7 +131,7 @@ impl Codegen {
             let vname = sp[stmt_id].name.as_ptr() as str
             if sp[stmt_id].expr_id != 0usize {
                 let init_expr = sp[stmt_id].expr_id
-                let raw_ty = self.get_raw_var_type(vname)
+                let raw_ty = self.find_var_type_in_stmts(stmt_id, vname)
                 let ik = self.parser.exprs.ptr[init_expr].kind
                 if (str_eq(raw_ty, "i32") || str_eq(raw_ty, "i64")) && ik == EXPR_STR {
                     var err = String.new()
@@ -142,6 +142,8 @@ impl Codegen {
                     self.parser.report_error_for_source(diag_source_id_5, "E0023", err.as_ptr() as str, sp[stmt_id].stmt_line, sp[stmt_id].stmt_col)
                 }
                 var r = self.emit_expr(init_expr)
+                self.scope_var_names.push(String.from_str(vname))
+                self.scope_var_types.push(String.from_str(raw_ty))
                 if str_starts_with(raw_ty, "dyn ") {
                     let target_trait = (raw_ty as usize + 4usize) as str
                     let src_struct = self.get_expr_struct_name(init_expr)
@@ -372,6 +374,10 @@ impl Codegen {
                 self.active_drops_var.push(String.from_str(vname))
                 self.active_drops_type.push(String.from_str(raw_drop_ty))
             }
+            if sp[stmt_id].expr_id == 0usize {
+                self.scope_var_names.push(String.from_str(vname))
+                self.scope_var_types.push(String.from_str(sp[stmt_id].type_name.as_ptr() as str))
+            }
         } else if k == STMT_ASSIGN {
             let vname = sp[stmt_id].name.as_ptr() as str
             let init_expr = sp[stmt_id].expr_id
@@ -599,13 +605,14 @@ impl Codegen {
                 let raw_ty = self.get_raw_var_type(vname)
                 if str_starts_with(raw_ty, "Vec") || str_starts_with(raw_ty, "[]") || str_starts_with(raw_ty, "var []") || str_starts_with(raw_ty, "[") {
                     is_vec = true
-                }
-                if str_ends_with(raw_ty, "u8") || str_ends_with(raw_ty, "i8") || str_eq(raw_ty, "str") || str_ends_with(raw_ty, "bool") {
-                    is_byte = true
-                } else if str_ends_with(raw_ty, "u32") {
-                    is_i32 = true
-                } else if str_ends_with(raw_ty, "u16") || str_ends_with(raw_ty, "i16") {
-                    is_i16 = true
+                } else if !self.is_multi_ptr_type(raw_ty) {
+                    if str_ends_with(raw_ty, "u8") || str_ends_with(raw_ty, "i8") || str_eq(raw_ty, "str") || str_ends_with(raw_ty, "bool") {
+                        is_byte = true
+                    } else if str_ends_with(raw_ty, "u32") {
+                        is_i32 = true
+                    } else if str_ends_with(raw_ty, "u16") || str_ends_with(raw_ty, "i16") {
+                        is_i16 = true
+                    }
                 }
             }
             if self.parser.exprs.ptr[val_expr].kind == EXPR_CAST {
@@ -968,21 +975,46 @@ impl Codegen {
             self.ir.push_str("\n")
 
             var field_is_float = false
-            var si = 0usize
-            while si < self.parser.structs.len {
-                let sdef = self.parser.structs.ptr[si]
-                var fi = 0usize
-                while fi < sdef.field_names.len {
-                    if str_eq(sdef.field_names.ptr[fi].as_ptr() as str, fname) {
-                        let fty = sdef.field_types.ptr[fi].as_ptr() as str
-                        if str_eq(fty, "f64") || str_eq(fty, "f32") {
-                            field_is_float = true
+            var found_flt_info = false
+            if str_len(s_type) > 0usize {
+                var si = 0usize
+                while si < self.parser.structs.len {
+                    let sdef = self.parser.structs.ptr[si]
+                    if self.match_struct_name(sdef.struct_name.as_ptr() as str, s_type) {
+                        var fi = 0usize
+                        while fi < sdef.field_names.len {
+                            if str_eq(sdef.field_names.ptr[fi].as_ptr() as str, fname) {
+                                let fty = sdef.field_types.ptr[fi].as_ptr() as str
+                                if str_eq(fty, "f64") || str_eq(fty, "f32") {
+                                    field_is_float = true
+                                }
+                                found_flt_info = true
+                                break
+                            }
+                            fi = fi + 1usize
                         }
                         break
                     }
-                    fi = fi + 1usize
+                    si = si + 1usize
                 }
-                si = si + 1usize
+            }
+            if !found_flt_info {
+                var si = 0usize
+                while si < self.parser.structs.len {
+                    let sdef = self.parser.structs.ptr[si]
+                    var fi = 0usize
+                    while fi < sdef.field_names.len {
+                        if str_eq(sdef.field_names.ptr[fi].as_ptr() as str, fname) {
+                            let fty = sdef.field_types.ptr[fi].as_ptr() as str
+                            if str_eq(fty, "f64") || str_eq(fty, "f32") {
+                                field_is_float = true
+                            }
+                            break
+                        }
+                        fi = fi + 1usize
+                    }
+                    si = si + 1usize
+                }
             }
 
             if field_is_float {
@@ -1046,35 +1078,81 @@ impl Codegen {
             self.emit_stmt_for_in(stmt_id)
         } else if k == STMT_BREAK {
             if self.loop_end_labels.len > 0usize {
-                if self.loop_defer_stack.len > 0usize {
-                    let loop_def_base = self.loop_defer_stack.ptr[self.loop_defer_stack.len - 1usize]
-                    self.emit_defers_from(loop_def_base)
+                let target_lbl_name = sp[stmt_id].name.as_ptr() as str
+                var target_idx = self.loop_end_labels.len - 1usize
+                var found_lbl = true
+                if str_len(target_lbl_name) > 0usize {
+                    found_lbl = false
+                    var li = self.loop_label_names.len
+                    while li > 0usize {
+                        li = li - 1usize
+                        if str_eq(self.loop_label_names.ptr[li].as_ptr() as str, target_lbl_name) {
+                            target_idx = li
+                            found_lbl = true
+                            break
+                        }
+                    }
                 }
-                if self.loop_drop_stack.len > 0usize {
-                    let loop_base = self.loop_drop_stack.ptr[self.loop_drop_stack.len - 1usize]
-                    self.emit_drops_from(loop_base, "")
+                if !found_lbl {
+                    var err = String.new()
+                    err.push_str("undeclared loop label '")
+                    err.push_str(target_lbl_name)
+                    err.push_str("'")
+                    self.parser.report_error("E0025", err.as_ptr() as str, sp[stmt_id].stmt_line, sp[stmt_id].stmt_col)
+                } else {
+                    if target_idx < self.loop_defer_stack.len {
+                        let loop_def_base = self.loop_defer_stack.ptr[target_idx]
+                        self.emit_defers_from(loop_def_base)
+                    }
+                    if target_idx < self.loop_drop_stack.len {
+                        let loop_base = self.loop_drop_stack.ptr[target_idx]
+                        self.emit_drops_from(loop_base, "")
+                    }
+                    let end_lbl = self.loop_end_labels.ptr[target_idx]
+                    self.ir.push_str("  br label %while.end.")
+                    self.ir.push_str(int_to_str(end_lbl).as_ptr() as str)
+                    self.ir.push_str("\n")
                 }
-                let end_lbl = self.loop_end_labels.ptr[self.loop_end_labels.len - 1usize]
-                self.ir.push_str("  br label %while.end.")
-                self.ir.push_str(int_to_str(end_lbl).as_ptr() as str)
-                self.ir.push_str("\n")
             } else {
                 self.parser.report_error("E0025", "'break' outside of a loop", sp[stmt_id].stmt_line, sp[stmt_id].stmt_col)
             }
         } else if k == STMT_CONTINUE {
             if self.loop_cond_labels.len > 0usize {
-                if self.loop_defer_stack.len > 0usize {
-                    let loop_def_base = self.loop_defer_stack.ptr[self.loop_defer_stack.len - 1usize]
-                    self.emit_defers_from(loop_def_base)
+                let target_lbl_name = sp[stmt_id].name.as_ptr() as str
+                var target_idx = self.loop_cond_labels.len - 1usize
+                var found_lbl = true
+                if str_len(target_lbl_name) > 0usize {
+                    found_lbl = false
+                    var li = self.loop_label_names.len
+                    while li > 0usize {
+                        li = li - 1usize
+                        if str_eq(self.loop_label_names.ptr[li].as_ptr() as str, target_lbl_name) {
+                            target_idx = li
+                            found_lbl = true
+                            break
+                        }
+                    }
                 }
-                if self.loop_drop_stack.len > 0usize {
-                    let loop_base = self.loop_drop_stack.ptr[self.loop_drop_stack.len - 1usize]
-                    self.emit_drops_from(loop_base, "")
+                if !found_lbl {
+                    var err = String.new()
+                    err.push_str("undeclared loop label '")
+                    err.push_str(target_lbl_name)
+                    err.push_str("'")
+                    self.parser.report_error("E0025", err.as_ptr() as str, sp[stmt_id].stmt_line, sp[stmt_id].stmt_col)
+                } else {
+                    if target_idx < self.loop_defer_stack.len {
+                        let loop_def_base = self.loop_defer_stack.ptr[target_idx]
+                        self.emit_defers_from(loop_def_base)
+                    }
+                    if target_idx < self.loop_drop_stack.len {
+                        let loop_base = self.loop_drop_stack.ptr[target_idx]
+                        self.emit_drops_from(loop_base, "")
+                    }
+                    let cond_lbl = self.loop_cond_labels.ptr[target_idx]
+                    self.ir.push_str("  br label %while.cond.")
+                    self.ir.push_str(int_to_str(cond_lbl).as_ptr() as str)
+                    self.ir.push_str("\n")
                 }
-                let cond_lbl = self.loop_cond_labels.ptr[self.loop_cond_labels.len - 1usize]
-                self.ir.push_str("  br label %while.cond.")
-                self.ir.push_str(int_to_str(cond_lbl).as_ptr() as str)
-                self.ir.push_str("\n")
             } else {
                 self.parser.report_error("E0025", "'continue' outside of a loop", sp[stmt_id].stmt_line, sp[stmt_id].stmt_col)
             }
@@ -1116,7 +1194,7 @@ impl Codegen {
                 if str_eq(ret_ty, "void") {
                     self.ir.push_str("  ret void\n")
                 } else if str_eq(ret_ty, "i32") {
-                    var cur_r = r + 0
+                    var ret_cur_r = r
                     if self.is_expr_ptr(sp[stmt_id].expr_id) {
                         let opt_ty = self.get_expr_struct_name(sp[stmt_id].expr_id)
                         if str_eq(opt_ty, "Option") || str_starts_with(opt_ty, "Option<") || str_eq(opt_ty, "Result") || str_starts_with(opt_ty, "Result<") {
@@ -1126,7 +1204,7 @@ impl Codegen {
                             self.ir.push_str(" = call i64 @__rad_get_val(ptr %")
                             self.ir.push_str(int_to_str(r).as_ptr() as str)
                             self.ir.push_str(")\n")
-                            cur_r = unwrapped
+                            ret_cur_r = unwrapped
                         } else {
                             let cvt = self.alloc_ssa()
                             self.ir.push_str("  %")
@@ -1134,14 +1212,14 @@ impl Codegen {
                             self.ir.push_str(" = ptrtoint ptr %")
                             self.ir.push_str(int_to_str(r).as_ptr() as str)
                             self.ir.push_str(" to i64\n")
-                            cur_r = cvt
+                            ret_cur_r = cvt
                         }
                     }
                     let tr = self.alloc_ssa()
                     self.ir.push_str("  %")
                     self.ir.push_str(int_to_str(tr).as_ptr() as str)
                     self.ir.push_str(" = trunc i64 %")
-                    self.ir.push_str(int_to_str(cur_r).as_ptr() as str)
+                    self.ir.push_str(int_to_str(ret_cur_r).as_ptr() as str)
                     self.ir.push_str(" to i32\n")
                     self.ir.push_str("  ret i32 %")
                     self.ir.push_str(int_to_str(tr).as_ptr() as str)

@@ -1,0 +1,42 @@
+const BASE_SZ: i64 = 16
+const DOUBLE_SZ: i64 = (BASE_SZ * 2) + 10
+
+fn add_one(v: i64) -> i64 {
+    return v + 1
+}
+
+fn scale_add(v: i64, factor: i64, offset: i64 = 5) -> i64 {
+    return (v * factor) + offset
+}
+
+fn get_opt(ok: bool) -> Option<i64> {
+    if ok {
+        return Option::Some(77)
+    }
+    return Option::None
+}
+
+fn side_fallback(var calls: []i64) -> i64 {
+    calls[0] += 1
+    return 999
+}
+
+fn main() -> i32 {
+    let buf = [7; 5]
+    println(f"rep={buf.len}:{buf[0]}+{buf[4]} const={DOUBLE_SZ}")
+
+    let piped = 10 |> add_one |> scale_add(2)
+    let piped_full = 10 |> add_one |> scale_add(2, 100)
+    println(f"pipe={piped}/{piped_full}")
+
+    let calls = [0]
+    let v1 = get_opt(true) ?? side_fallback(calls)
+    let v2 = get_opt(false) ?? side_fallback(calls)
+    println(f"coal={v1},{v2} calls={calls[0]}")
+
+    let raw1 = r"C:\rad\v0.2.6\n"
+    let raw2 = r#"say "hi""#
+    let mode = 0o755
+    println(f"raw={raw1}|{raw2} oct={mode}")
+    return 0
+}

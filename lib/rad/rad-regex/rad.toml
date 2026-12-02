@@ -1,0 +1,9 @@
+[package]
+name = "rad-regex"
+version = "0.2.6"
+description = "Pure-Rad compiled Thompson NFA regular expression engine with anchors, classes, groups & alternation"
+license = "MIT"
+authors = ["Rad Authors"]
+
+[lib]
+path = "src/lib.rad"

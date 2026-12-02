@@ -577,7 +577,8 @@ pub fn cmd_doc(argc: i32, argv: *raw *raw u8, argv0: str) -> i32 {
     html.push_str(".item-title { font-size: 18px; color: var(--heading); margin: 0; font-family: 'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace; }\n");
     html.push_str(".item-file { margin-left: auto; font-size: 12px; color: #8b949e; font-family: monospace; }\n");
     html.push_str(".decl-box { background: var(--code-bg); border: 1px solid var(--border); border-radius: 6px; padding: 12px; overflow-x: auto; margin-bottom: 12px; }\n");
-    html.push_str(".decl-box code { font-family: 'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace; font-size: 13px; color: #79c0ff; }\n");
+    html.push_str(".decl-box code { font-family: 'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace; font-size: 13px; color: #c9d1d9; }\n");
+    html.push_str(".tok-kw { color: #ff7b72; font-weight: 600; } .tok-ty { color: #79c0ff; } .tok-num { color: #a5d6ff; }\n");
     html.push_str(".doc-body { font-size: 14px; line-height: 1.6; color: var(--text); }\n");
     html.push_str(".doc-body p { margin: 8px 0; }\n");
     html.push_str(".doc-body code { background: #6e768166; padding: 2px 6px; border-radius: 4px; font-size: 12px; font-family: monospace; }\n");
@@ -588,7 +589,7 @@ pub fn cmd_doc(argc: i32, argv: *raw *raw u8, argv0: str) -> i32 {
     html.push_str("<h1>");
     html.push_str(html_escape(pkg_name).as_ptr() as str);
     html.push_str("</h1>\n");
-    html.push_str("<span class=\"tag\">Rad v0.2.5</span>\n");
+    html.push_str("<span class=\"tag\">Rad v0.2.6</span>\n");
     html.push_str("<input type=\"text\" id=\"docSearch\" class=\"search-box\" placeholder=\"Filter symbols...\" oninput=\"filterSymbols()\">\n");
 
     html.push_str("<div class=\"nav-section\">\n<h3>Summary</h3>\n");
@@ -713,6 +714,14 @@ pub fn cmd_doc(argc: i32, argv: *raw *raw u8, argv0: str) -> i32 {
     html.push_str("    }\n");
     html.push_str("  });\n");
     html.push_str("}\n");
+    html.push_str("const kws = /\\b(pub|fn|struct|enum|trait|impl|type|const|let|var|mut|async|await|unsafe|extern|return|if|else|while|for|in|loop|match|break|continue|requires|ensures|invariant|import|as)\\b/g;\n");
+    html.push_str("const tys = /\\b(i8|i16|i32|i64|u8|u16|u32|u64|usize|isize|f32|f64|bool|str|String|Vec|Option|Result|void)\\b/g;\n");
+    html.push_str("document.querySelectorAll('.decl-box code').forEach(el => {\n");
+    html.push_str("  let h = el.innerHTML;\n");
+    html.push_str("  h = h.replace(kws, '<span class=\"tok-kw\">$1</span>');\n");
+    html.push_str("  h = h.replace(tys, '<span class=\"tok-ty\">$1</span>');\n");
+    html.push_str("  el.innerHTML = h;\n");
+    html.push_str("});\n");
     html.push_str("</script>\n");
     html.push_str("</body>\n</html>\n");
 

@@ -146,3 +146,27 @@ fn main() -> i32 {
 ### 5. File System & Process Management
 - **`fs.rad`**: Direct kernel open, read, write, and close operations without libc wrappers.
 - **`process.rad`**: Child process spawning, argument passing, environment inspection, and waitpid exit status queries.
+- **`uuid.rad`**: RFC 4122 UUID v4 generation, v5 formatting, parsing, and comparison.
+- **`semver.rad`**: Semantic Version parsing, precedence comparison, and constraint matching (`^`, `~`, ranges).
+- **`tar.rad`**: Pure-Rad POSIX USTAR tar archive creation and extraction in memory or to disk.
+- **`metrics.rad`**: Zero-dependency counters, gauges, histograms, and Prometheus text exposition.
+- **`dotenv.rad`**: `.env` parser, serializer, and environment variable loader.
+- **`bitset.rad`**: Dynamic compact bitsets with bitwise set algebra (`and`, `or`, `xor`, popcount).
+
+---
+
+## 14.4 Built-in Ecosystem Packages (`lib/rad/`)
+
+Rad v0.2.6 bundles **26** self-contained library packages directly under `lib/rad/` with zero external dependencies:
+
+- **Systems, Networking & Data**: `rad-json`, `rad-toml`, `rad-yaml`, `rad-xml`, `rad-http`, `rad-net`, `rad-sql`, `rad-sqlite`, `rad-parquet`, `rad-cli`, `rad-args`, `rad-log`, `rad-fmt`, `rad-sync`, `rad-time`, `rad-math`, `rad-test`, `rad-raft`
+- **Graphics, Audio, GPU & UI**: `rad-tui`, `rad-gfx`, `rad-gui`, `rad-gpu`, `rad-sound`
+- **Security, WebAssembly, AI & Algorithms**:
+  - `rad-crypto`: SHA-256, HMAC-SHA256, HKDF, ChaCha20, AEAD Box
+  - `rad-zk`: Zero-knowledge proof primitives
+  - `rad-wasm`: WebAssembly binary decoder, stack VM, host imports, and native function execution
+  - `rad-ml`: Tensor linear algebra (`matmul`, `softmax`) and reverse-mode autograd `Tape`
+  - `rad-ecs`: Generational Entity Component System (`World`, `SparseSet`, event bus)
+  - `rad-search`: BM25 `InvertedIndex`, `VectorIndex` cosine similarity, and Reciprocal Rank Fusion
+  - `rad-graph`: BFS/DFS, Dijkstra shortest paths, Kahn topological sort + cycle check, Kruskal MST, PageRank
+  - `rad-regex`: Compiled Thompson NFA engine (`^`/`$`, classes, `(a|b)+`, `{m,n}`, `\d`, `find_all`, `replace_all`)

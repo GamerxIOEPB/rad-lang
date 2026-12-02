@@ -198,7 +198,7 @@ fn render_dashboard(prev_work: i64, prev_total: i64) -> (i64, i64) {
 
     // 5. Render Header
     println("\x1b[1;36m┏━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓\x1b[0m");
-    println("\x1b[1;36m┃\x1b[0m  \x1b[1;37m⚡ radtop\x1b[0m — \x1b[33mPure-Rad Native System Monitor\x1b[0m \x1b[32m[v0.2.5 Self-Hosted]\x1b[0m          \x1b[1;36m┃\x1b[0m");
+    println("\x1b[1;36m┃\x1b[0m  \x1b[1;37m⚡ radtop\x1b[0m — \x1b[33mPure-Rad Native System Monitor\x1b[0m \x1b[32m[v0.2.6 Self-Hosted]\x1b[0m          \x1b[1;36m┃\x1b[0m");
     println("\x1b[1;36m┣━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┫\x1b[0m");
     println(f"\x1b[1;36m┃\x1b[0m  \x1b[1mUptime:\x1b[0m {uptime_formatted.as_ptr() as str}   \x1b[1mLoad:\x1b[0m {load_str.as_ptr() as str}");
     println("\x1b[1;36m┣━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┫\x1b[0m");

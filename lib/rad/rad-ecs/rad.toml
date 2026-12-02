@@ -1,0 +1,9 @@
+[package]
+name = "rad-ecs"
+version = "0.2.6"
+description = "Cache-friendly generational Entity-Component-System with SparseSet storage and event bus"
+license = "MIT"
+authors = ["Rad Authors"]
+
+[lib]
+path = "src/lib.rad"

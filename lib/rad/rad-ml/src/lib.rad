@@ -1,0 +1,220 @@
+// ==============================================================================
+// rad-ml — Pure-Rad Tensor Algebra, Reverse-Mode Autograd & Neural Optimizer
+// ==============================================================================
+
+extern "C" {
+    fn exp(x: f64) -> f64;
+    fn tanh(x: f64) -> f64;
+    fn log(x: f64) -> f64;
+}
+
+fn ml_fabs(x: f64) -> f64 {
+    if x < 0.0 { return -x }
+    return x
+}
+
+pub struct Tensor {
+    pub rows: usize,
+    pub cols: usize,
+    pub data: Vec<f64>,
+}
+
+impl Tensor {
+    pub fn zeros(rows: usize, cols: usize) -> Tensor {
+        var d: Vec<f64> = Vec.new()
+        let n = rows * cols
+        for _i in 0usize..n { d.push(0.0) }
+        return Tensor { rows: rows, cols: cols, data: d }
+    }
+
+    pub fn from_data(rows: usize, cols: usize, vals: Vec<f64>) -> Tensor {
+        return Tensor { rows: rows, cols: cols, data: vals }
+    }
+
+    pub fn get(self, r: usize, c: usize) -> f64 {
+        return self.data.ptr[r * self.cols + c]
+    }
+
+    pub fn set(var self, r: usize, c: usize, v: f64) {
+        self.data.ptr[r * self.cols + c] = v
+    }
+
+    pub fn matmul(self, other: Tensor) -> Tensor {
+        var out = Tensor::zeros(self.rows, other.cols)
+        for i in 0usize..self.rows {
+            for k in 0usize..self.cols {
+                let aik = self.data.ptr[i * self.cols + k]
+                for j in 0usize..other.cols {
+                    out.data.ptr[i * other.cols + j] += aik * other.data.ptr[k * other.cols + j]
+                }
+            }
+        }
+        return out
+    }
+
+    pub fn add(self, other: Tensor) -> Tensor {
+        var out = Tensor::zeros(self.rows, self.cols)
+        for i in 0usize..self.data.len {
+            out.data.ptr[i] = self.data.ptr[i] + other.data.ptr[i]
+        }
+        return out
+    }
+
+    pub fn relu(self) -> Tensor {
+        var out = Tensor::zeros(self.rows, self.cols)
+        for i in 0usize..self.data.len {
+            let v = self.data.ptr[i]
+            if v > 0.0 { out.data.ptr[i] = v }
+        }
+        return out
+    }
+
+    pub fn softmax_row(self) -> Tensor {
+        var out = Tensor::zeros(self.rows, self.cols)
+        for r in 0usize..self.rows {
+            var max_v = self.get(r, 0usize)
+            for c in 1usize..self.cols {
+                let v = self.get(r, c)
+                if v > max_v { max_v = v }
+            }
+            var sum_e = 0.0
+            for c in 0usize..self.cols {
+                let e = exp(self.get(r, c) - max_v)
+                out.set(r, c, e)
+                sum_e += e
+            }
+            for c in 0usize..self.cols {
+                out.set(r, c, out.get(r, c) / sum_e)
+            }
+        }
+        return out
+    }
+}
+
+// ------------------------------------------------------------------------------
+// Scalar Reverse-Mode Autograd Computation Tape
+// ------------------------------------------------------------------------------
+const OP_LEAF: i32 = 0
+const OP_ADD: i32 = 1
+const OP_MUL: i32 = 2
+const OP_SUB: i32 = 3
+const OP_TANH: i32 = 4
+const OP_RELU: i32 = 5
+const OP_SQ: i32 = 6
+
+pub struct AgNode {
+    pub val: f64,
+    pub grad: f64,
+    pub op: i32,
+    pub lhs: usize,
+    pub rhs: usize,
+}
+
+pub struct Tape {
+    pub nodes: Vec<AgNode>,
+}
+
+impl Tape {
+    pub fn new() -> Tape {
+        return Tape { nodes: Vec.new() }
+    }
+
+    pub fn leaf(var self, val: f64) -> usize {
+        let id = self.nodes.len
+        self.nodes.push(AgNode { val: val, grad: 0.0, op: OP_LEAF, lhs: 0usize, rhs: 0usize })
+        return id
+    }
+
+    pub fn add(var self, a: usize, b: usize) -> usize {
+        let id = self.nodes.len
+        let v = self.nodes.ptr[a].val + self.nodes.ptr[b].val
+        self.nodes.push(AgNode { val: v, grad: 0.0, op: OP_ADD, lhs: a, rhs: b })
+        return id
+    }
+
+    pub fn sub(var self, a: usize, b: usize) -> usize {
+        let id = self.nodes.len
+        let v = self.nodes.ptr[a].val - self.nodes.ptr[b].val
+        self.nodes.push(AgNode { val: v, grad: 0.0, op: OP_SUB, lhs: a, rhs: b })
+        return id
+    }
+
+    pub fn mul(var self, a: usize, b: usize) -> usize {
+        let id = self.nodes.len
+        let v = self.nodes.ptr[a].val * self.nodes.ptr[b].val
+        self.nodes.push(AgNode { val: v, grad: 0.0, op: OP_MUL, lhs: a, rhs: b })
+        return id
+    }
+
+    pub fn tanh_act(var self, a: usize) -> usize {
+        let id = self.nodes.len
+        let v = tanh(self.nodes.ptr[a].val)
+        self.nodes.push(AgNode { val: v, grad: 0.0, op: OP_TANH, lhs: a, rhs: 0usize })
+        return id
+    }
+
+    pub fn relu_act(var self, a: usize) -> usize {
+        let id = self.nodes.len
+        var v = self.nodes.ptr[a].val
+        if v < 0.0 { v = 0.0 }
+        self.nodes.push(AgNode { val: v, grad: 0.0, op: OP_RELU, lhs: a, rhs: 0usize })
+        return id
+    }
+
+    pub fn square(var self, a: usize) -> usize {
+        let id = self.nodes.len
+        let x = self.nodes.ptr[a].val
+        self.nodes.push(AgNode { val: x * x, grad: 0.0, op: OP_SQ, lhs: a, rhs: 0usize })
+        return id
+    }
+
+    pub fn zero_grad(var self) {
+        for i in 0usize..self.nodes.len {
+            self.nodes.ptr[i].grad = 0.0
+        }
+    }
+
+    pub fn backward(var self, out_id: usize) {
+        for i in 0usize..self.nodes.len {
+            self.nodes.ptr[i].grad = 0.0
+        }
+        self.nodes.ptr[out_id].grad = 1.0
+        var i = out_id + 1usize
+        while i > 0usize {
+            i -= 1usize
+            let node = self.nodes.ptr[i]
+            let g = node.grad
+            if ml_fabs(g) == 0.0 { continue }
+            if node.op == OP_ADD {
+                self.nodes.ptr[node.lhs].grad += g
+                self.nodes.ptr[node.rhs].grad += g
+            } else if node.op == OP_SUB {
+                self.nodes.ptr[node.lhs].grad += g
+                self.nodes.ptr[node.rhs].grad -= g
+            } else if node.op == OP_MUL {
+                let lv = self.nodes.ptr[node.lhs].val
+                let rv = self.nodes.ptr[node.rhs].val
+                self.nodes.ptr[node.lhs].grad += rv * g
+                self.nodes.ptr[node.rhs].grad += lv * g
+            } else if node.op == OP_TANH {
+                let tv = node.val
+                self.nodes.ptr[node.lhs].grad += (1.0 - tv * tv) * g
+            } else if node.op == OP_RELU {
+                if self.nodes.ptr[node.lhs].val > 0.0 {
+                    self.nodes.ptr[node.lhs].grad += g
+                }
+            } else if node.op == OP_SQ {
+                let lv = self.nodes.ptr[node.lhs].val
+                self.nodes.ptr[node.lhs].grad += 2.0 * lv * g
+            }
+        }
+    }
+
+    pub fn val_of(self, id: usize) -> f64 {
+        return self.nodes.ptr[id].val
+    }
+
+    pub fn grad_of(self, id: usize) -> f64 {
+        return self.nodes.ptr[id].grad
+    }
+}

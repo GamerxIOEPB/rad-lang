@@ -150,8 +150,9 @@ fn i64_to_str(v_in: i64) -> String {
     var is_neg = false
     if v < 0i64 {
         is_neg = true
-        if v == -9223372036854775807i64 - 1i64 {
+        if v < (-9223372036854775807i64) {
             res.push_str("-9223372036854775808")
+            res.push_byte(0u8)
             return res
         }
         v = 0i64 - v

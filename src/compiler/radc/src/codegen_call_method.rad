@@ -429,9 +429,34 @@ impl Codegen {
                 arg_is_ptrs.push(1)
             }
         }
+        var m_call_args = Vec.new()
+        var orig_mi = 0usize
+        while orig_mi < ep[expr_id].args.len {
+            m_call_args.push(ep[expr_id].args.ptr[orig_mi])
+            orig_mi = orig_mi + 1usize
+        }
+        var df_mi = 0usize
+        while df_mi < self.parser.functions.len {
+            if str_eq(self.parser.functions.ptr[df_mi].fn_name.as_ptr() as str, callee_name) {
+                let fdef = self.parser.functions.ptr[df_mi]
+                var p_offset = 0usize
+                if !is_static { p_offset = 1usize }
+                while m_call_args.len + p_offset < fdef.default_exprs.len {
+                    let def_e = fdef.default_exprs.ptr[m_call_args.len + p_offset]
+                    if def_e != 0usize {
+                        m_call_args.push(def_e)
+                    } else {
+                        break
+                    }
+                }
+                break
+            }
+            df_mi = df_mi + 1usize
+        }
+
         var i = 0usize
-        while i < ep[expr_id].args.len {
-            let a_id = ep[expr_id].args.ptr[i]
+        while i < m_call_args.len {
+            let a_id = m_call_args.ptr[i]
             var a = self.emit_expr(a_id)
             if !is_static && str_eq(member, "push") && i == 0usize {
                 var recv_ty = self.get_expr_struct_name(recv_id)
@@ -480,11 +505,33 @@ impl Codegen {
             } else {
                 var ai = j
                 if !is_static { ai = j - 1usize }
-                cur_a_id = ep[expr_id].args.ptr[ai]
+                cur_a_id = m_call_args.ptr[ai]
                 is_flt = self.is_expr_float(cur_a_id)
             }
 
-            if str_eq(pty, "float") {
+            if (str_eq(callee_name, "push") || str_eq(callee_name, "Some") || str_eq(callee_name, "Ok") || str_eq(callee_name, "Err")) && is_flt {
+                var f64_r = cur_r
+                var ai_f = j
+                if !is_static { ai_f = j - 1usize }
+                let a_id_f = m_call_args.ptr[ai_f]
+                if self.is_expr_f32(a_id_f) {
+                    let ext_r = self.alloc_ssa()
+                    self.emit_str("  %")
+                    self.emit_str(int_to_str(ext_r).as_ptr() as str)
+                    self.emit_str(" = fpext float %")
+                    self.emit_str(int_to_str(cur_r).as_ptr() as str)
+                    self.emit_str(" to double\n")
+                    f64_r = ext_r
+                }
+                let bc_r = self.alloc_ssa()
+                self.emit_str("  %")
+                self.emit_str(int_to_str(bc_r).as_ptr() as str)
+                self.emit_str(" = bitcast double %")
+                self.emit_str(int_to_str(f64_r).as_ptr() as str)
+                self.emit_str(" to i64\n")
+                cur_r = bc_r
+                pty = "i64"
+            } else if str_eq(pty, "float") {
                 if !is_flt {
                     let cvt = self.alloc_ssa()
                     self.emit_str("  %")
@@ -496,7 +543,7 @@ impl Codegen {
                 } else {
                     var ai = j
                     if !is_static { ai = j - 1usize }
-                    let a_id = ep[expr_id].args.ptr[ai]
+                    let a_id = m_call_args.ptr[ai]
                     if !self.is_expr_f32(a_id) {
                         let cvt = self.alloc_ssa()
                         self.emit_str("  %")
@@ -520,7 +567,7 @@ impl Codegen {
                 } else {
                     var ai = j
                     if !is_static { ai = j - 1usize }
-                    let a_id = ep[expr_id].args.ptr[ai]
+                    let a_id = m_call_args.ptr[ai]
                     if self.is_expr_f32(a_id) {
                         let cvt = self.alloc_ssa()
                         self.emit_str("  %")
@@ -543,7 +590,7 @@ impl Codegen {
             } else if (str_eq(pty, "i64") || str_eq(pty, "i32")) && is_p == 1 {
                 var is_opt = false
                 if !str_starts_with(callee_name, "__rad_") && !str_starts_with(callee_name, "Option__") && !str_starts_with(callee_name, "Result__") {
-                    if (!is_static && j > 0usize) || (is_static && j < ep[expr_id].args.len) {
+                    if (!is_static && j > 0usize) || (is_static && j < m_call_args.len) {
                         var a_opt_ty = self.get_expr_struct_name(cur_a_id)
                         if str_len(a_opt_ty) == 0usize && ep[cur_a_id].kind == EXPR_IDENT {
                             a_opt_ty = self.get_raw_var_type(ep[cur_a_id].str_val.as_ptr() as str)

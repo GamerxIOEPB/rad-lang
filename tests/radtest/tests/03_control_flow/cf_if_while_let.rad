@@ -1,0 +1,42 @@
+fn find_val(flag: i64) -> Option<i64> {
+    if flag == 1 {
+        return Option::Some(42)
+    }
+    return Option::None
+}
+
+fn classify(res: Result<i64, i64>) -> i64 {
+    if let Result::Ok(v) = res {
+        return v + 10
+    } else if let Result::Err(e) = res {
+        return e - 10
+    }
+    return 0
+}
+
+fn main() -> i32 {
+    if let Option::Some(v) = find_val(1) {
+        println(f"some={v}")
+    } else {
+        println("none")
+    }
+
+    if let Option::Some(v) = find_val(0) {
+        println(f"unexpected={v}")
+    } else {
+        println("fallback=ok")
+    }
+
+    println(f"ok={classify(Result::Ok(5))} err={classify(Result::Err(3))}")
+
+    var stack: Vec<i64> = Vec.new()
+    stack.push(10)
+    stack.push(20)
+    stack.push(30)
+    var sum: i64 = 0
+    while let Option::Some(item) = stack.pop() {
+        sum += item
+    }
+    println(f"wlet_sum={sum}")
+    return 0
+}

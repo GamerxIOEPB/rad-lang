@@ -44,6 +44,9 @@ impl Codegen {
         }
         if k == EXPR_BINARY {
             let op = ep[id].op
+            if op == TOK_QUESTIONQUESTION {
+                return self.is_expr_float(ep[id].right)
+            }
             if op == TOK_EQEQ || op == TOK_NEQ || op == TOK_LT || op == TOK_LEQ || op == TOK_GT || op == TOK_GEQ || op == TOK_ANDAND || op == TOK_OROR ||
                op == TOK_AMP || op == TOK_PIPE || op == TOK_CARET || op == TOK_SHL || op == TOK_SHR || op == TOK_PERCENT {
                 return false
@@ -101,13 +104,19 @@ impl Codegen {
             let left_id = ep[id].left
             if ep[left_id].kind == EXPR_IDENT {
                 let raw_ty = self.get_raw_var_type(ep[left_id].str_val.as_ptr() as str)
-                if str_ends_with(raw_ty, "f64") || str_ends_with(raw_ty, "f32") {
+                if !self.is_multi_ptr_type(raw_ty) && (str_ends_with(raw_ty, "f64") || str_ends_with(raw_ty, "f32")) {
                     return true
                 }
             } else if ep[left_id].kind == EXPR_FIELD_ACCESS {
                 let fname = ep[left_id].field_name.as_ptr() as str
                 let recv_id = ep[left_id].left
-                let s_type = self.get_expr_struct_name(recv_id)
+                var s_type = self.get_expr_struct_name(recv_id)
+                if str_len(s_type) == 0usize && ep[recv_id].kind == EXPR_IDENT {
+                    s_type = self.get_raw_var_type(ep[recv_id].str_val.as_ptr() as str)
+                }
+                if str_eq(fname, "ptr") && (str_starts_with(s_type, "Vec<f64") || str_starts_with(s_type, "Vec<f32")) {
+                    return true
+                }
                 var si = 0usize
                 while si < self.parser.structs.len {
                     let sdef = self.parser.structs.ptr[si]
@@ -115,7 +124,7 @@ impl Codegen {
                         var fi = 0usize
                         while fi < sdef.field_names.len {
                             if str_eq(sdef.field_names.ptr[fi].as_ptr() as str, fname) {
-                                let fty = sdef.field_types.ptr[fi].as_ptr() as str
+                                let fty = self.get_monomorphized_field_type(sdef, s_type, fi)
                                 if str_ends_with(fty, "f64") || str_ends_with(fty, "f32") {
                                     return true
                                 }
@@ -456,6 +465,9 @@ impl Codegen {
             }
             return false
         }
+        if k == EXPR_BINARY && ep[id].op == TOK_QUESTIONQUESTION {
+            return self.is_expr_ptr(ep[id].right)
+        }
         if k == EXPR_UNARY && ep[id].op == TOK_AMP {
             return true
         }
@@ -711,9 +723,13 @@ impl Codegen {
         }
         if k == EXPR_INDEX {
             let left_id = ep[id].left
+            let right_id = ep[id].right
+            if right_id != 0usize && ep[right_id].kind == EXPR_RANGE {
+                return true
+            }
             if ep[left_id].kind == EXPR_IDENT {
                 let raw_ty = self.get_raw_var_type(ep[left_id].str_val.as_ptr() as str)
-                if str_starts_with(raw_ty, "*raw *raw") || str_starts_with(raw_ty, "**") {
+                if self.is_multi_ptr_type(raw_ty) {
                     return true
                 }
             }
@@ -726,6 +742,18 @@ impl Codegen {
         let k = ep[expr_id].kind
         if k == EXPR_FSTRING {
             return true
+        }
+        if k == EXPR_BINARY && ep[expr_id].op == TOK_QUESTIONQUESTION {
+            return self.is_expr_string_obj(ep[expr_id].right)
+        }
+        if k == EXPR_INDEX {
+            let right_id = ep[expr_id].right
+            if right_id != 0usize && ep[right_id].kind == EXPR_RANGE {
+                let left_id = ep[expr_id].left
+                if self.is_expr_string_obj(left_id) || self.is_expr_str_type(left_id) {
+                    return true
+                }
+            }
         }
         if k == EXPR_AWAIT {
             return self.is_expr_string_obj(ep[expr_id].left)
@@ -831,6 +859,9 @@ impl Codegen {
         }
         if k == EXPR_BOOL {
             return "bool"
+        }
+        if k == EXPR_BINARY && ep[expr_id].op == TOK_QUESTIONQUESTION {
+            return self.get_expr_type_name(ep[expr_id].right)
         }
         if k == EXPR_INT {
             return "i64"

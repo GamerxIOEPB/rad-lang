@@ -141,45 +141,17 @@ sync-docs:
 
 install: all
 	@echo "==> Installing Rad toolchain to $(PREFIX)..."
-	@mkdir -p $(PREFIX)/bin $(PREFIX)/lib/targets/$(TARGET_TRIPLE) $(PREFIX)/lib/rad $(PREFIX)/share/rad
+	@mkdir -p $(PREFIX)/bin $(PREFIX)/lib/targets/$(TARGET_TRIPLE)/lib $(PREFIX)/lib/rad $(PREFIX)/share/rad
 	@find $(BIN_DIR) -maxdepth 1 -type f -exec cp -f {} $(PREFIX)/bin/ \;
-	cp -rf lib/rad/* $(PREFIX)/lib/rad/
+	cp -a lib/rad/* $(PREFIX)/lib/rad/
 	cp -rf $(SYSROOT)/* $(PREFIX)/lib/targets/$(TARGET_TRIPLE)/
 	@if [ -d "share/rad" ]; then cp -rf share/rad/* $(PREFIX)/share/rad/; fi
-	@echo "==> Installing full Rad ecosystem libraries to $(PREFIX)/lib/rad..."
-	@ALL_PKGS="rad-args rad-test rad-json rad-toml rad-log rad-math rad-tui rad-http rad-kv rad-sqlite rad-gfx rad-gui rad-sound rad-yaml"; \
-	RAD_LIB_PKGS="$(RAD_LIB)/packages"; \
-	if [ ! -d "$$RAD_LIB_PKGS" ] && [ -d "$(HOME)/Projects/rad-lib/packages" ]; then \
-		RAD_LIB_PKGS="$(HOME)/Projects/rad-lib/packages"; \
-	fi; \
-	if [ -d "$$RAD_LIB_PKGS" ]; then \
-		for pkg in $$ALL_PKGS; do \
-			if [ -d "$$RAD_LIB_PKGS/$$pkg/0.1.0" ]; then \
-				rm -rf $(PREFIX)/lib/rad/$$pkg; \
-				cp -rf "$$RAD_LIB_PKGS/$$pkg/0.1.0" $(PREFIX)/lib/rad/$$pkg; \
-				short_name=$${pkg#rad-}; \
-				ln -sfn "$$pkg" "$(PREFIX)/lib/rad/$$short_name"; \
-			fi; \
-		done; \
-		if [ -f "$$RAD_LIB_PKGS/rad-sqlite/0.1.0/vendor/libsqlite3.a" ]; then \
-			mkdir -p $(PREFIX)/lib/targets/$(TARGET_TRIPLE)/lib; \
-			cp -f "$$RAD_LIB_PKGS/rad-sqlite/0.1.0/vendor/libsqlite3.a" $(PREFIX)/lib/targets/$(TARGET_TRIPLE)/lib/; \
-			echo "    [✓] Installed static archive libsqlite3.a to $(PREFIX)/lib/targets/$(TARGET_TRIPLE)/lib"; \
-		fi; \
-		echo "    [✓] All ecosystem libraries installed from $$RAD_LIB_PKGS"; \
-	else \
-		echo "==> Local rad-lib not found. Checking installed packages using rad package list -g..."; \
-		INSTALLED=$$($(PREFIX)/bin/rad package list -g 2>/dev/null || $(BIN_DIR)/rad package list -g 2>/dev/null); \
-		for pkg in $$ALL_PKGS; do \
-			if echo "$$INSTALLED" | grep -q "$$pkg"; then \
-				echo "    [✓] $$pkg already installed"; \
-			else \
-				echo "    Installing missing package $$pkg via rad package install..."; \
-				$(PREFIX)/bin/rad package install "$$pkg" || $(BIN_DIR)/rad package install "$$pkg" || true; \
-			fi; \
-		done; \
+	@if [ -f "lib/rad/rad-sqlite/vendor/libsqlite3.a" ]; then \
+		cp -f lib/rad/rad-sqlite/vendor/libsqlite3.a $(PREFIX)/lib/targets/$(TARGET_TRIPLE)/lib/; \
+		echo "  [✓] Installed bundled static libsqlite3.a to $(PREFIX)/lib/targets/$(TARGET_TRIPLE)/lib"; \
 	fi
 	@ln -sfn lib/rad $(PREFIX)/packages
+	@echo "[✓] All bundled standard & ecosystem packages installed self-contained to $(PREFIX)/lib/rad"
 	@echo "[✓] Rad installed successfully to $(PREFIX)/bin"
 
 clean:

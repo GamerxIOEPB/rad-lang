@@ -1,0 +1,37 @@
+struct BoxCounter {
+    count: i64,
+}
+
+fn next_slot(var calls: []i64) -> usize {
+    calls[0] += 1
+    return 1usize
+}
+
+fn main() -> i32 {
+    var x: i64 = 10
+    x += 5
+    x -= 3
+    x *= 4
+    x /= 6
+    x %= 5
+    println(f"arith={x}")
+
+    var bits: i64 = 0b1010
+    bits |= 0b0101
+    bits &= 0b1100
+    bits ^= 0b0011
+    bits <<= 2
+    bits >>= 1
+    println(f"bits={bits}")
+
+    var bc = BoxCounter { count: 7 }
+    bc.count += 8
+    bc.count *= 2
+    println(f"field={bc.count}")
+
+    var arr = [10, 20, 30]
+    let calls = [0]
+    arr[next_slot(calls)] += 100
+    println(f"idx={arr[1]} calls={calls[0]}")
+    return 0
+}

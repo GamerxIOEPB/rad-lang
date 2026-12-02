@@ -79,6 +79,7 @@ struct FunctionDef {
     is_async: bool,
     has_body: bool,
     source_id: usize,
+    default_exprs: Vec<usize>,
 }
 
 struct TraitMethodDef {

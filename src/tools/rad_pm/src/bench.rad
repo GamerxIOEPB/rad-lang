@@ -172,6 +172,10 @@ fn write_bench_runner(out_path: str, symbols: Vec<String>, displays: Vec<String>
     s.push_str("extern \"C\" {\n")
     s.push_str("    fn malloc(size: usize) -> *raw var void;\n")
     s.push_str("    fn free(ptr: *raw var void);\n")
+    s.push_str("    fn fopen(path: str, mode: str) -> usize;\n")
+    s.push_str("    fn fprintf(fp: usize, fmt: str, name: str, a: i64, b: i64, c: i64, d: i64, e: i64, f: i64, g: i64, h: i64) -> i32;\n")
+    s.push_str("    fn fputs(s: str, fp: usize) -> i32;\n")
+    s.push_str("    fn fclose(fp: usize) -> i32;\n")
     s.push_str("}\n\n")
 
     s.push_str("struct TimeSpec {\n")
@@ -277,7 +281,7 @@ fn write_bench_runner(out_path: str, symbols: Vec<String>, displays: Vec<String>
     s.push_str("}\n\n")
 
     // Single Benchmark Executor
-    s.push_str("fn rad_bench_run_one(name: str, id: i32) {\n")
+    s.push_str("fn rad_bench_run_one(name: str, id: i32, jfp: usize, tfp: usize, is_first: bool) {\n")
     s.push_str("    print(\"benchmark \");\n")
     s.push_str("    print(name);\n")
     s.push_str("    print(\" ... \");\n\n")
@@ -421,11 +425,21 @@ fn write_bench_runner(out_path: str, symbols: Vec<String>, displays: Vec<String>
     s.push_str("    print(\" ns | max: \");\n")
     s.push_str("    rad_bench_print_grouped(max_ns as i64);\n")
     s.push_str("    println(\" ns\");\n")
+    s.push_str("    if jfp != 0usize {\n")
+    s.push_str("        if !is_first { let _p0 = fputs(\",\\n\", jfp); }\n")
+    s.push_str("        let _w0 = fprintf(jfp, \"  {\\\"name\\\":\\\"%s\\\",\\\"mean_ns\\\":%lld,\\\"std_dev_ns\\\":%lld,\\\"p50_ns\\\":%lld,\\\"p90_ns\\\":%lld,\\\"p99_ns\\\":%lld,\\\"min_ns\\\":%lld,\\\"max_ns\\\":%lld,\\\"ops_per_sec\\\":%lld}\", name, mean_ns as i64, std_dev as i64, p50_ns as i64, p90_ns as i64, p99_ns as i64, min_ns as i64, max_ns as i64, ops_per_sec);\n")
+    s.push_str("    }\n")
+    s.push_str("    if tfp != 0usize {\n")
+    s.push_str("        let _w1 = fprintf(tfp, \"%s\\t%lld\\t%lld\\t%lld\\t%lld\\t%lld\\t%lld\\t%lld\\t%lld\\n\", name, mean_ns as i64, std_dev as i64, p50_ns as i64, p90_ns as i64, p99_ns as i64, min_ns as i64, max_ns as i64, ops_per_sec);\n")
+    s.push_str("    }\n")
     s.push_str("    free(samples as *raw var void);\n")
     s.push_str("}\n\n")
 
     // Main Runner
     s.push_str("fn rad_test_main() -> i32 {\n")
+    s.push_str("    let jfp = fopen(\"target/.rad_bench_latest.json\", \"w\");\n")
+    s.push_str("    let tfp = fopen(\"target/.rad_bench_latest.tsv\", \"w\");\n")
+    s.push_str("    if jfp != 0usize { let _h = fputs(\"[\\n\", jfp); }\n")
     s.push_str("    println(\"\");\n")
     s.push_str("    print(\"running \");\n")
     s.push_str("    rad_bench_print_num(")
@@ -439,10 +453,14 @@ fn write_bench_runner(out_path: str, symbols: Vec<String>, displays: Vec<String>
         s.push_str(displays.ptr[i].as_ptr() as str)
         s.push_str("\", ")
         s.push_str(bench_int_to_str(i as i64).as_ptr() as str)
+        s.push_str(", jfp, tfp, ")
+        if i == 0usize { s.push_str("true") } else { s.push_str("false") }
         s.push_str(");\n")
         i = i + 1usize
     }
 
+    s.push_str("    if jfp != 0usize { let _t = fputs(\"\\n]\\n\", jfp); let _c0 = fclose(jfp); }\n")
+    s.push_str("    if tfp != 0usize { let _c1 = fclose(tfp); }\n")
     s.push_str("    println(\"\");\n")
     s.push_str("    print(\"benchmark result: \\x1b[32mok\\x1b[0m. \");\n")
     s.push_str("    rad_bench_print_num(")
@@ -455,6 +473,31 @@ fn write_bench_runner(out_path: str, symbols: Vec<String>, displays: Vec<String>
     return write_file_str(out_path, s.as_ptr() as str)
 }
 
+fn bench_parse_tsv_line(line: str, var out_name: String) -> i64 {
+    let p = line as *raw u8
+    let n = str_len(line)
+    if n == 0usize { return -1i64 }
+    var pos: usize = 0usize
+    out_name = String.new()
+    while pos < n && p[pos] != 9u8 {
+        out_name.push_byte(p[pos])
+        pos = pos + 1usize
+    }
+    if pos >= n || out_name.len() == 0usize { return -1i64 }
+    pos = pos + 1usize
+    var num_v: i64 = 0i64
+    var digits = false
+    while pos < n && p[pos] != 9u8 {
+        if p[pos] >= 48u8 && p[pos] <= 57u8 {
+            num_v = num_v * 10i64 + ((p[pos] - 48u8) as i64)
+            digits = true
+        }
+        pos = pos + 1usize
+    }
+    if !digits { return -1i64 }
+    return num_v
+}
+
 pub fn cmd_bench(argc: i32, argv: *raw *raw u8, argv0: str) -> i32 {
     let has_toml = file_exists("rad.toml")
     let has_src = file_exists("src")
@@ -465,16 +508,34 @@ pub fn cmd_bench(argc: i32, argv: *raw *raw u8, argv0: str) -> i32 {
     }
 
     var filter_str = ""
+    var json_mode = false
+    var save_base = ""
+    var cmp_base = ""
     var i = 2
     while i < argc {
         let arg = argv[i] as str
+        if str_eq(arg, "--json") {
+            json_mode = true
+            i = i + 1
+            continue
+        }
+        if str_eq(arg, "--save-baseline") && i + 1 < argc {
+            save_base = argv[i + 1] as str
+            i = i + 2
+            continue
+        }
+        if str_eq(arg, "--baseline") && i + 1 < argc {
+            cmp_base = argv[i + 1] as str
+            i = i + 2
+            continue
+        }
         if !str_starts_with(arg, "-") {
             filter_str = arg
         }
         i = i + 1
     }
 
-    let _d = system("mkdir -p target")
+    let _d = system("mkdir -p target target/baselines")
 
     let radc_bin = find_radc_compiler(argv0)
     if !is_executable_radc(radc_bin.as_ptr() as str) {
@@ -577,5 +638,78 @@ pub fn cmd_bench(argc: i32, argv: *raw *raw u8, argv0: str) -> i32 {
         return 1
     }
 
-    return system("target/bench_bin")
+    let rc_b = system("target/bench_bin")
+    if rc_b != 0 {
+        return rc_b
+    }
+
+    if str_len(cmp_base) > 0usize {
+        var bpath = String.new()
+        bpath.push_str("target/baselines/")
+        bpath.push_str(cmp_base)
+        bpath.push_str(".tsv")
+        if file_exists(bpath.as_ptr() as str) && file_exists("target/.rad_bench_latest.tsv") {
+            let base_lines = split_source_lines(read_file_str(bpath.as_ptr() as str))
+            let cur_lines = split_source_lines(read_file_str("target/.rad_bench_latest.tsv"))
+            println("")
+            print("Baseline comparison vs '")
+            print(cmp_base)
+            println("':")
+            var ci: usize = 0usize
+            while ci < cur_lines.len {
+                var cname = String.new()
+                let cmean = bench_parse_tsv_line(cur_lines.ptr[ci].as_ptr() as str, cname)
+                if cmean >= 0i64 {
+                    var bi2: usize = 0usize
+                    while bi2 < base_lines.len {
+                        var bname = String.new()
+                        let bmean = bench_parse_tsv_line(base_lines.ptr[bi2].as_ptr() as str, bname)
+                        if bmean >= 0i64 {
+                            if str_eq(cname.as_ptr() as str, bname.as_ptr() as str) && bmean > 0i64 {
+                                let pct = ((cmean - bmean) * 100i64) / bmean
+                                print("  ")
+                                print(cname.as_ptr() as str)
+                                print(": ")
+                                print(bench_int_to_str(bmean).as_ptr() as str)
+                                print(" ns -> ")
+                                print(bench_int_to_str(cmean).as_ptr() as str)
+                                print(" ns (delta ")
+                                if pct >= 0i64 { print("+") }
+                                print(bench_int_to_str(pct).as_ptr() as str)
+                                println("%)")
+                                break
+                            }
+                        }
+                        bi2 = bi2 + 1usize
+                    }
+                }
+                ci = ci + 1usize
+            }
+        }
+    }
+
+    if str_len(save_base) > 0usize {
+        if file_exists("target/.rad_bench_latest.tsv") {
+            var dst_t = String.new()
+            dst_t.push_str("target/baselines/")
+            dst_t.push_str(save_base)
+            dst_t.push_str(".tsv")
+            let _wt = write_file_str(dst_t.as_ptr() as str, read_file_str("target/.rad_bench_latest.tsv").as_ptr() as str)
+        }
+        if file_exists("target/.rad_bench_latest.json") {
+            var dst_j = String.new()
+            dst_j.push_str("target/baselines/")
+            dst_j.push_str(save_base)
+            dst_j.push_str(".json")
+            let _wj = write_file_str(dst_j.as_ptr() as str, read_file_str("target/.rad_bench_latest.json").as_ptr() as str)
+            print("  [✓] Saved benchmark baseline to ")
+            println(dst_j.as_ptr() as str)
+        }
+    }
+
+    if json_mode && file_exists("target/.rad_bench_latest.json") {
+        println(read_file_str("target/.rad_bench_latest.json").as_ptr() as str)
+    }
+
+    return 0
 }

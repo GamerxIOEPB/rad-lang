@@ -1,0 +1,9 @@
+[package]
+name = "rad-ml"
+version = "0.2.6"
+description = "Pure-Rad N-D Tensor, reverse-mode Autograd engine, neural layers, and Adam/SGD optimizers"
+license = "MIT"
+authors = ["Rad Authors"]
+
+[lib]
+path = "src/lib.rad"

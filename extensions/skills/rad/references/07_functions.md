@@ -273,3 +273,18 @@ let add_base = |x: i64| base + x;
 
 println(add_base(25)); // 125
 ```
+
+---
+
+## 7.7 Default Parameter Values (v0.2.6)
+
+Trailing function and method parameters may specify default values evaluated at call sites when omitted:
+
+```rad
+fn connect(host: str, port: i32 = 8080, use_tls: bool = true) -> i32 {
+    return port
+}
+
+let p1 = connect("localhost")       // port = 8080, use_tls = true
+let p2 = connect("localhost", 9000) // port = 9000, use_tls = true
+```

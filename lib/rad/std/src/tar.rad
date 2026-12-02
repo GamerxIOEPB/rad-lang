@@ -1,0 +1,225 @@
+// ==============================================================================
+// Rad Standard Library: POSIX USTAR Archive Builder & Reader (std/tar)
+// Zero-dependency 512-byte blocked archive encoding and extraction.
+// ==============================================================================
+
+fn tar_str_len(s: str) -> usize {
+    let p = s as *raw u8
+    var n = 0usize
+    while p[n] != 0u8 {
+        n = n + 1usize
+    }
+    return n
+}
+
+fn tar_write_octal(buf: *raw var u8, offset: usize, width: usize, value: u64) {
+    var v = value
+    var idx = width
+    if idx >= 1usize {
+        idx -= 1usize
+        buf[offset + idx] = 0u8
+    }
+    while idx > 0usize {
+        idx -= 1usize
+        buf[offset + idx] = (48u64 + (v & 7u64)) as u8
+        v >>= 3u64
+    }
+}
+
+fn tar_parse_octal(buf: *raw u8, offset: usize, width: usize) -> u64 {
+    var val: u64 = 0u64
+    var i: usize = 0usize
+    while i < width {
+        let b = buf[offset + i]
+        if b == 0u8 { break }
+        if b == 32u8 {
+            i += 1usize
+            continue
+        }
+        if b >= 48u8 && b <= 55u8 {
+            val = (val * 8u64) + ((b - 48u8) as u64)
+        }
+        i += 1usize
+    }
+    return val
+}
+
+pub struct TarEntry {
+    pub name: String,
+    pub mode: u64,
+    pub data: Vec<u8>,
+}
+
+impl TarEntry {
+    pub fn new(name: str, data: Vec<u8>, mode: u64 = 0o644u64) -> TarEntry {
+        return TarEntry {
+            name: String.from_str(name),
+            mode: mode,
+            data: data,
+        }
+    }
+}
+
+pub struct TarWriter {
+    pub bytes: Vec<u8>,
+}
+
+impl TarWriter {
+    pub fn new() -> TarWriter {
+        return TarWriter { bytes: Vec.new() }
+    }
+
+    pub fn add_file(var self, name: str, data: Vec<u8>, mode: u64 = 0o644u64) {
+        let hdr = malloc(512usize) as *raw var u8
+        var hi: usize = 0usize
+        while hi < 512usize {
+            hdr[hi] = 0u8
+            hi += 1usize
+        }
+
+        let np = name as *raw u8
+        let nlen = tar_str_len(name)
+        var copy_n = nlen
+        if copy_n > 99usize { copy_n = 99usize }
+        var ni: usize = 0usize
+        while ni < copy_n {
+            hdr[ni] = np[ni]
+            ni += 1usize
+        }
+
+        tar_write_octal(hdr, 100usize, 8usize, mode)
+        tar_write_octal(hdr, 108usize, 8usize, 0u64) // uid
+        tar_write_octal(hdr, 116usize, 8usize, 0u64) // gid
+        tar_write_octal(hdr, 124usize, 12usize, data.len as u64)
+        tar_write_octal(hdr, 136usize, 12usize, 0u64) // mtime
+
+        // Checksum placeholder spaces (8 spaces at 148..156)
+        var ci: usize = 148usize
+        while ci < 156usize {
+            hdr[ci] = 32u8
+            ci += 1usize
+        }
+        hdr[156usize] = 48u8 // '0' regular file
+        // POSIX ustar magic + version
+        hdr[257usize] = 117u8 // u
+        hdr[258usize] = 115u8 // s
+        hdr[259usize] = 116u8 // t
+        hdr[260usize] = 97u8  // a
+        hdr[261usize] = 114u8 // r
+        hdr[262usize] = 0u8
+        hdr[263usize] = 48u8  // '0'
+        hdr[264usize] = 48u8  // '0'
+
+        var csum: u64 = 0u64
+        hi = 0usize
+        while hi < 512usize {
+            csum += hdr[hi] as u64
+            hi += 1usize
+        }
+        tar_write_octal(hdr, 148usize, 7usize, csum)
+        hdr[155usize] = 32u8
+
+        hi = 0usize
+        while hi < 512usize {
+            self.bytes.push(hdr[hi])
+            hi += 1usize
+        }
+        free(hdr)
+
+        var di: usize = 0usize
+        while di < data.len {
+            self.bytes.push(data.ptr[di])
+            di += 1usize
+        }
+        let rem = data.len % 512usize
+        if rem > 0usize {
+            var pad = 512usize - rem
+            while pad > 0usize {
+                self.bytes.push(0u8)
+                pad -= 1usize
+            }
+        }
+    }
+
+    pub fn finish(var self) -> Vec<u8> {
+        var z: usize = 0usize
+        while z < 1024usize {
+            self.bytes.push(0u8)
+            z += 1usize
+        }
+        return self.bytes
+    }
+}
+
+pub struct TarReader {}
+
+impl TarReader {
+    pub fn parse(raw: Vec<u8>) -> Vec<TarEntry> {
+        var entries: Vec<TarEntry> = Vec.new()
+        var pos: usize = 0usize
+        while pos + 512usize <= raw.len {
+            var all_zero = true
+            var zi: usize = 0usize
+            while zi < 512usize {
+                if raw.ptr[pos + zi] != 0u8 {
+                    all_zero = false
+                    break
+                }
+                zi += 1usize
+            }
+            if all_zero {
+                break
+            }
+
+            // Build header pointer view
+            let hdr_buf = malloc(512usize) as *raw var u8
+            var bi: usize = 0usize
+            while bi < 512usize {
+                hdr_buf[bi] = raw.ptr[pos + bi]
+                bi += 1usize
+            }
+
+            let stored_sum = tar_parse_octal(hdr_buf, 148usize, 8usize)
+            var calc_sum: u64 = 0u64
+            bi = 0usize
+            while bi < 512usize {
+                if bi >= 148usize && bi < 156usize {
+                    calc_sum += 32u64
+                } else {
+                    calc_sum += hdr_buf[bi] as u64
+                }
+                bi += 1usize
+            }
+            if stored_sum != calc_sum {
+                free(hdr_buf)
+                break
+            }
+
+            var name = String.new()
+            var ni: usize = 0usize
+            while ni < 100usize && hdr_buf[ni] != 0u8 {
+                name.push_byte(hdr_buf[ni])
+                ni += 1usize
+            }
+            let mode = tar_parse_octal(hdr_buf, 100usize, 8usize)
+            let size = tar_parse_octal(hdr_buf, 124usize, 12usize) as usize
+            free(hdr_buf)
+
+            pos += 512usize
+            var data: Vec<u8> = Vec.new()
+            var di: usize = 0usize
+            while di < size && pos + di < raw.len {
+                data.push(raw.ptr[pos + di])
+                di += 1usize
+            }
+            entries.push(TarEntry {
+                name: name,
+                mode: mode,
+                data: data,
+            })
+            let blocks = (size + 511usize) / 512usize
+            pos += blocks * 512usize
+        }
+        return entries
+    }
+}

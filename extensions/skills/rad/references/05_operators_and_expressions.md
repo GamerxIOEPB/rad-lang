@@ -195,3 +195,12 @@ fn main() -> i32 {
 - Pointers to integer addresses: `ptr as usize`
 - Integer addresses to raw pointers: `addr as *raw u8`
 - Byte pointers to string references: `byte_ptr as str`
+
+---
+
+## 5.7 Compound Assignment, Nil-Coalescing, Ranges & Pipe (v0.2.6)
+
+- **Compound Assignment**: `+=`, `-=`, `*=`, `/=`, `%=`, `&=`, `|=`, `^=`, `<<=`, and `>>=` work across numeric variables, fields, and array/slice indices.
+- **Inclusive Ranges**: `start..=end` includes the upper bound in `for` loops and `match` patterns (alongside exclusive `start..end`).
+- **Nil-Coalescing (`??`)**: `opt_val ?? fallback` unwraps an `Option<T>` when present and evaluates to `fallback` when `None`.
+- **Pipeline Operator (`|>`)**: `x |> f |> g(y)` forwards the left-hand expression cleanly as the first argument to the next call.

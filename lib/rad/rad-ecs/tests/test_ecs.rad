@@ -1,0 +1,63 @@
+import "../src/lib.rad";
+
+fn main() -> i32 {
+    println("1. Testing generational Entity spawn/despawn & stale handle safety...");
+    var world = World::new()
+    let e1 = world.spawn()
+    let e2 = world.spawn()
+    if !world.is_alive(e1) || !world.is_alive(e2) || world.alive_count != 2usize {
+        println("FAIL: initial entity spawn mismatch")
+        return 1
+    }
+    if !world.despawn(e1) || world.is_alive(e1) {
+        println("FAIL: despawn should invalidate e1")
+        return 1
+    }
+    let e1_reused = world.spawn()
+    if e1_reused.id != e1.id || e1_reused.gen == e1.gen || world.is_alive(e1) || !world.is_alive(e1_reused) {
+        println("FAIL: generational slot recycling broken")
+        return 1
+    }
+
+    println("2. Testing SparseSet insert, physics system tick, & swap-remove...");
+    var pos_x = SparseSetF64::new()
+    var vel_x = SparseSetF64::new()
+    pos_x.insert(e1_reused, 10.0)
+    vel_x.insert(e1_reused, 2.5)
+    pos_x.insert(e2, 100.0)
+    vel_x.insert(e2, -5.0)
+
+    // System step: integrate pos_x += vel_x * dt
+    let dt = 2.0
+    for i in 0usize..vel_x.len() {
+        let eid = vel_x.dense_entities.ptr[i]
+        let ent = Entity { id: eid, gen: world.generations.ptr[eid] }
+        if pos_x.has(ent) {
+            let nx = pos_x.get_raw(eid) + vel_x.dense_values.ptr[i] * dt
+            pos_x.set_raw(eid, nx)
+        }
+    }
+
+    let p1 = pos_x.get_raw(e1_reused.id)
+    let p2 = pos_x.get_raw(e2.id)
+    if p1 < 14.9 || p1 > 15.1 || p2 < 89.9 || p2 > 90.1 {
+        println("FAIL: ECS physics integration values mismatch")
+        return 1
+    }
+
+    pos_x.remove(e1_reused)
+    if pos_x.has(e1_reused) || !pos_x.has(e2) || pos_x.len() != 1usize {
+        println("FAIL: SparseSet swap-remove failed")
+        return 1
+    }
+
+    world.push_event(42i64)
+    let evs = world.drain_events()
+    if evs.len != 1usize || world.events.len != 0usize {
+        println("FAIL: Event bus drain failed")
+        return 1
+    }
+
+    println("rad-ecs tests PASSED")
+    return 0
+}

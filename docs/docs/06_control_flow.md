@@ -262,5 +262,21 @@ fn inspect_opt(o: Option<i64>) {
 - Pattern guards have access to variables bound in the pattern arm (e.g., `x` above).
 - If a wildcard `_` pattern is present, it must be the last arm (`E0030`).
 - Match expressions can be used as statements or produce values in return and assignment positions.
+- Range patterns (`0..10`, `10..=20`) match integer subjects cleanly within `match` arms.
+
+---
+
+## 6.6 `if let`, `while let` & Labeled Loops (v0.2.6)
+
+- **`if let` / `while let`**: Destructure `Option<T>` or `Result<T, E>` directly in branches and loops:
+  ```rad
+  if let Option.Some(v) = maybe_port {
+      println(f"Port: {v}")
+  }
+  while let Option.Some(item) = iter.next() {
+      process(item)
+  }
+  ```
+- **Labeled Loops**: Prefix `while` or `for` with `'label:` and target outer loops using `break 'label` or `continue 'label`.
 
 

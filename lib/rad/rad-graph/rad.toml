@@ -1,0 +1,9 @@
+[package]
+name = "rad-graph"
+version = "0.2.6"
+description = "Pure-Rad weighted graph algorithms: BFS, DFS, Dijkstra, Kahn topological sort, Kruskal MST, PageRank"
+license = "MIT"
+authors = ["Rad Authors"]
+
+[lib]
+path = "src/lib.rad"

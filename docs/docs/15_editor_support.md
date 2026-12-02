@@ -44,17 +44,17 @@ The official Visual Studio Code extension for Rad is **Rad Utils** (located in [
 ### Installing Rad Utils
 
 #### From VSIX Package:
-Download or locate the compiled `rad-utils-0.2.5.vsix` package and install it via the VS Code CLI:
+Download or locate the compiled `rad-utils-0.2.6.vsix` package and install it via the VS Code CLI:
 
 ```bash
-code --install-extension rad-utils-0.2.5.vsix
+code --install-extension rad-utils-0.2.6.vsix
 ```
 
 Alternatively, in VS Code:
 1. Open the Extensions view (`Ctrl+Shift+X`).
 2. Click the `...` (Views and More Actions) menu in the top right.
 3. Select **Install from VSIX...**
-4. Choose `rad-utils-0.2.5.vsix`.
+4. Choose `rad-utils-0.2.6.vsix`.
 
 ---
 

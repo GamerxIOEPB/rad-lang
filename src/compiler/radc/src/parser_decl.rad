@@ -3,7 +3,74 @@ import util;
 import token;
 import ast;
 
+struct ConstEval {
+    ok: bool,
+    val: i64,
+}
+
 impl Parser {
+    fn eval_const_expr(self, expr_id: usize) -> ConstEval {
+        if expr_id == 0usize || expr_id >= self.exprs.len {
+            return ConstEval { ok: false, val: 0i64 }
+        }
+        let ep = self.exprs.ptr
+        let k = ep[expr_id].kind
+        if k == EXPR_INT || k == EXPR_BOOL {
+            return ConstEval { ok: true, val: ep[expr_id].int_val }
+        }
+        if k == EXPR_FLOAT {
+            return ConstEval { ok: true, val: parse_int(ep[expr_id].str_val.as_ptr() as str) }
+        }
+        if k == EXPR_IDENT {
+            let cname = ep[expr_id].str_val.as_ptr() as str
+            var ci = 0usize
+            while ci < self.const_names.len {
+                if str_eq(self.const_names.ptr[ci].as_ptr() as str, cname) {
+                    return ConstEval { ok: true, val: self.const_values.ptr[ci] }
+                }
+                ci = ci + 1usize
+            }
+            return ConstEval { ok: false, val: 0i64 }
+        }
+        if k == EXPR_UNARY {
+            let sub = self.eval_const_expr(ep[expr_id].left)
+            if !sub.ok {
+                return ConstEval { ok: false, val: 0i64 }
+            }
+            if ep[expr_id].op == TOK_MINUS {
+                return ConstEval { ok: true, val: 0i64 - sub.val }
+            }
+            if ep[expr_id].op == TOK_TILDE {
+                return ConstEval { ok: true, val: ~sub.val }
+            }
+            if ep[expr_id].op == TOK_NOT {
+                if sub.val == 0i64 {
+                    return ConstEval { ok: true, val: 1i64 }
+                }
+                return ConstEval { ok: true, val: 0i64 }
+            }
+            return ConstEval { ok: false, val: 0i64 }
+        }
+        if k == EXPR_BINARY {
+            let lv = self.eval_const_expr(ep[expr_id].left)
+            let rv = self.eval_const_expr(ep[expr_id].right)
+            if !lv.ok || !rv.ok {
+                return ConstEval { ok: false, val: 0i64 }
+            }
+            let op = ep[expr_id].op
+            if op == TOK_PLUS { return ConstEval { ok: true, val: lv.val + rv.val } }
+            if op == TOK_MINUS { return ConstEval { ok: true, val: lv.val - rv.val } }
+            if op == TOK_STAR { return ConstEval { ok: true, val: lv.val * rv.val } }
+            if op == TOK_SLASH && rv.val != 0i64 { return ConstEval { ok: true, val: lv.val / rv.val } }
+            if op == TOK_PERCENT && rv.val != 0i64 { return ConstEval { ok: true, val: lv.val % rv.val } }
+            if op == TOK_SHL { return ConstEval { ok: true, val: lv.val << rv.val } }
+            if op == TOK_SHR { return ConstEval { ok: true, val: lv.val >> rv.val } }
+            if op == TOK_AMP { return ConstEval { ok: true, val: lv.val & rv.val } }
+            if op == TOK_PIPE { return ConstEval { ok: true, val: lv.val | rv.val } }
+            if op == TOK_CARET { return ConstEval { ok: true, val: lv.val ^ rv.val } }
+        }
+        return ConstEval { ok: false, val: 0i64 }
+    }
     fn extract_module_stem(self, fpath: str) -> String {
         let flen = str_len(fpath)
         if flen == 0usize {
@@ -73,6 +140,7 @@ impl Parser {
 
         var param_names = Vec.new()
         var param_types = Vec.new()
+        var default_exprs = Vec.new()
         var has_self = false
         while self.peek_kind() != TOK_RPAREN && self.peek_kind() != TOK_EOF {
             let k = self.peek_kind()
@@ -85,6 +153,11 @@ impl Parser {
                 let p_ty = self.parse_type_str()
                 param_names.push(p_name)
                 param_types.push(p_ty)
+                var def_e = 0usize
+                if self.match_tok(TOK_EQ) {
+                    def_e = self.parse_expr(0)
+                }
+                default_exprs.push(def_e)
             } else if str_eq(p_name.as_ptr() as str, "self") {
                 has_self = true
                 param_names.push(p_name)
@@ -93,6 +166,7 @@ impl Parser {
                 } else {
                     param_types.push(String.from_str("*raw var ptr"))
                 }
+                default_exprs.push(0usize)
             }
             if !self.match_tok(TOK_COMMA) {
                 break
@@ -104,7 +178,7 @@ impl Parser {
             fn_name.push_str("__")
         } else if self.current_source_id > 0usize {
             let raw_s = raw_fn_name.as_ptr() as str
-            if !str_eq(raw_s, "main") && !str_starts_with(raw_s, "__rad_") &&
+            if !str_eq(raw_s, "main") && !str_eq(raw_s, "rad_test_main") && !str_starts_with(raw_s, "__rad_") &&
                !str_eq(raw_s, "println") && !str_eq(raw_s, "print") &&
                !str_eq(raw_s, "eprintln") && !str_eq(raw_s, "panic") &&
                !str_eq(raw_s, "size_of") && !str_eq(raw_s, "size_of_val") &&
@@ -266,6 +340,7 @@ impl Parser {
             is_async: f_is_async,
             has_body: fn_has_body,
             source_id: self.current_source_id,
+            default_exprs: default_exprs,
         })
     }
 
@@ -318,6 +393,7 @@ impl Parser {
             is_async: false,
             has_body: false,
             source_id: self.current_source_id,
+            default_exprs: Vec.new(),
         })
     }
 
@@ -770,21 +846,14 @@ impl Parser {
                 self.match_tok(TOK_COLON)
                 let _ty = self.parse_type_str()
                 self.match_tok(TOK_EQ)
-                var is_neg = false
-                if self.peek_kind() == TOK_MINUS {
-                    is_neg = true
-                    self.advance()
-                }
+                let c_expr = self.parse_expr(0)
+                let ce = self.eval_const_expr(c_expr)
                 var c_val = 0i64
-                if self.peek_kind() == TOK_FLOAT {
-                    c_val = parse_int(self.peek_text())
+                if ce.ok {
+                    c_val = ce.val
                 } else {
-                    c_val = self.peek_int()
+                    c_val = self.exprs.ptr[c_expr].int_val
                 }
-                if is_neg {
-                    c_val = 0i64 - c_val
-                }
-                self.advance()
                 self.match_tok(TOK_SEMI)
                 self.const_names.push(c_name)
                 self.const_values.push(c_val)

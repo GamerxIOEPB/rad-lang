@@ -7,7 +7,7 @@
 set -euo pipefail
 
 REPO="${RAD_REPO:-GamerxIOEPB/rad-lang}"
-VERSION="${RAD_VERSION:-0.2.5}"
+VERSION="${RAD_VERSION:-0.2.6}"
 TARGET_TRIPLE="${TARGET_TRIPLE:-x86_64-unknown-linux-musl}"
 SYSROOT_DIR="lib/targets/${TARGET_TRIPLE}"
 LIB_DIR="${SYSROOT_DIR}/lib"

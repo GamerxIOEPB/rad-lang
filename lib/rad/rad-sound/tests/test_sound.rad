@@ -1,0 +1,35 @@
+import "../src/lib.rad";
+
+fn main() -> i32 {
+    println("1. Testing SoundSynth oscillators & effects...");
+    var synth = SoundSynth.new();
+
+    let beep = synth.synth_beep(440.0, 50usize, 0.5);
+    if beep.len == 0usize {
+        println("FAIL: empty beep audio buffer");
+        return 1;
+    }
+
+    let laser = synth.synth_laser();
+    let coin = synth.synth_coin();
+    let jump = synth.synth_jump();
+    if laser.len == 0usize || coin.len == 0usize || jump.len == 0usize {
+        println("FAIL: synthesized retro sound buffer empty");
+        return 1;
+    }
+
+    println("2. Testing WAV RIFF container export...");
+    let wav_path = "/tmp/rad_sound_test_out.wav";
+    if !beep.export_wav(wav_path) {
+        println("FAIL: export_wav failed");
+        return 1;
+    }
+    let _rm = remove(wav_path);
+
+    beep.destroy();
+    laser.destroy();
+    coin.destroy();
+    jump.destroy();
+    println("rad-sound tests PASSED");
+    return 0;
+}

@@ -1,0 +1,180 @@
+// ==============================================================================
+// Rad Standard Library: .env Configuration Parser (std/dotenv)
+// ==============================================================================
+
+fn dotenv_str_len(s: str) -> usize {
+    let p = s as *raw u8
+    var n = 0usize
+    while p[n] != 0u8 {
+        n = n + 1usize
+    }
+    return n
+}
+
+fn dotenv_str_eq(a: str, b: str) -> bool {
+    let pa = a as *raw u8
+    let pb = b as *raw u8
+    let la = dotenv_str_len(a)
+    let lb = dotenv_str_len(b)
+    if la != lb { return false }
+    var i: usize = 0usize
+    while i < la {
+        if pa[i] != pb[i] { return false }
+        i += 1usize
+    }
+    return true
+}
+
+fn dotenv_trim(s: str) -> String {
+    let p = s as *raw u8
+    let len = dotenv_str_len(s)
+    var st: usize = 0usize
+    while st < len && (p[st] == 32u8 || p[st] == 9u8 || p[st] == 13u8) {
+        st += 1usize
+    }
+    var en = len
+    while en > st && (p[en - 1usize] == 32u8 || p[en - 1usize] == 9u8 || p[en - 1usize] == 13u8) {
+        en -= 1usize
+    }
+    var out = String.new()
+    var i = st
+    while i < en {
+        out.push_byte(p[i])
+        i += 1usize
+    }
+    return out
+}
+
+pub struct DotEnvEntry {
+    pub key: String,
+    pub val: String,
+}
+
+pub struct DotEnv {
+    pub entries: Vec<DotEnvEntry>,
+}
+
+impl DotEnv {
+    pub fn new() -> DotEnv {
+        return DotEnv { entries: Vec.new() }
+    }
+
+    pub fn parse(content: str) -> DotEnv {
+        var env = DotEnv::new()
+        let p = content as *raw u8
+        let len = dotenv_str_len(content)
+        var i: usize = 0usize
+        while i < len {
+            var line = String.new()
+            while i < len && p[i] != 10u8 {
+                line.push_byte(p[i])
+                i += 1usize
+            }
+            if i < len && p[i] == 10u8 { i += 1usize }
+
+            let trimmed = dotenv_trim(line.as_ptr() as str)
+            if trimmed.len() == 0usize { continue }
+            let tp = trimmed.as_ptr()
+            if tp[0usize] == 35u8 { continue } // '# comment'
+
+            var start: usize = 0usize
+            if trimmed.len() > 7usize && tp[0] == 101u8 && tp[1] == 120u8 && tp[2] == 112u8 && tp[3] == 111u8 && tp[4] == 114u8 && tp[5] == 116u8 && tp[6] == 32u8 {
+                start = 7usize // skip "export "
+            }
+
+            var eq_pos: usize = start
+            var found_eq = false
+            while eq_pos < trimmed.len() {
+                if tp[eq_pos] == 61u8 {
+                    found_eq = true
+                    break
+                }
+                eq_pos += 1usize
+            }
+            if !found_eq { continue }
+
+            var raw_k = String.new()
+            var ki = start
+            while ki < eq_pos {
+                raw_k.push_byte(tp[ki])
+                ki += 1usize
+            }
+            let key = dotenv_trim(raw_k.as_ptr() as str)
+
+            var raw_v = String.new()
+            var vi = eq_pos + 1usize
+            while vi < trimmed.len() {
+                raw_v.push_byte(tp[vi])
+                vi += 1usize
+            }
+            let tv = dotenv_trim(raw_v.as_ptr() as str)
+            var final_v = String.new()
+            if tv.len() >= 2usize && (tv.as_ptr()[0usize] == 34u8 || tv.as_ptr()[0usize] == 39u8) {
+                let q = tv.as_ptr()[0usize]
+                var qi: usize = 1usize
+                while qi + 1usize < tv.len() && tv.as_ptr()[qi] != q {
+                    if q == 34u8 && tv.as_ptr()[qi] == 92u8 && qi + 1usize < tv.len() {
+                        qi += 1usize
+                        let esc = tv.as_ptr()[qi]
+                        if esc == 110u8 { final_v.push_byte(10u8) }
+                        else if esc == 116u8 { final_v.push_byte(9u8) }
+                        else { final_v.push_byte(esc) }
+                    } else {
+                        final_v.push_byte(tv.as_ptr()[qi])
+                    }
+                    qi += 1usize
+                }
+            } else {
+                var ui: usize = 0usize
+                while ui < tv.len() {
+                    if ui > 0usize && tv.as_ptr()[ui] == 35u8 && tv.as_ptr()[ui - 1usize] == 32u8 {
+                        break
+                    }
+                    final_v.push_byte(tv.as_ptr()[ui])
+                    ui += 1usize
+                }
+                final_v = dotenv_trim(final_v.as_ptr() as str)
+            }
+
+            env.set(key.as_ptr() as str, final_v.as_ptr() as str)
+        }
+        return env
+    }
+
+    pub fn set(var self, key: str, val: str) {
+        var i: usize = 0usize
+        while i < self.entries.len {
+            if dotenv_str_eq(self.entries.ptr[i].key.as_ptr() as str, key) {
+                self.entries.ptr[i].val = String.from_str(val)
+                return
+            }
+            i += 1usize
+        }
+        self.entries.push(DotEnvEntry {
+            key: String.from_str(key),
+            val: String.from_str(val),
+        })
+    }
+
+    pub fn get(self, key: str) -> Option<String> {
+        var i: usize = 0usize
+        while i < self.entries.len {
+            if dotenv_str_eq(self.entries.ptr[i].key.as_ptr() as str, key) {
+                return Option::Some(String.from_str(self.entries.ptr[i].val.as_ptr() as str))
+            }
+            i += 1usize
+        }
+        return Option::None
+    }
+
+    pub fn get_or(self, key: str, fallback: str) -> String {
+        if let Option::Some(v) = self.get(key) {
+            return v
+        }
+        return String.from_str(fallback)
+    }
+
+    pub fn len(self) -> usize {
+        return self.entries.len
+    }
+}

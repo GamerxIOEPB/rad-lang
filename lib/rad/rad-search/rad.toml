@@ -1,0 +1,9 @@
+[package]
+name = "rad-search"
+version = "0.2.6"
+description = "Pure-Rad BM25 inverted full-text search index, cosine dense vector retrieval & RRF hybrid fusion"
+license = "MIT"
+authors = ["Rad Authors"]
+
+[lib]
+path = "src/lib.rad"

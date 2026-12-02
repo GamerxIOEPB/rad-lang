@@ -1,0 +1,76 @@
+import "../src/lib.rad";
+
+fn approx_eq(a: f64, b: f64, eps: f64 = 0.0001) -> bool {
+    var d = a - b
+    if d < 0.0 { d = -d }
+    return d < eps
+}
+
+fn main() -> i32 {
+    println("1. Testing Tensor matmul & softmax...");
+    var av: Vec<f64> = Vec.new()
+    av.push(1.0); av.push(2.0); av.push(3.0); av.push(4.0)
+    var bv: Vec<f64> = Vec.new()
+    bv.push(5.0); bv.push(6.0); bv.push(7.0); bv.push(8.0)
+    let a = Tensor::from_data(2usize, 2usize, av)
+    let b = Tensor::from_data(2usize, 2usize, bv)
+    let c = a.matmul(b)
+    if !approx_eq(c.get(0usize, 0usize), 19.0) || !approx_eq(c.get(1usize, 1usize), 50.0) {
+        println("FAIL: Tensor matmul values wrong")
+        return 1
+    }
+    let sm = c.softmax_row()
+    let row0_sum = sm.get(0usize, 0usize) + sm.get(0usize, 1usize)
+    if !approx_eq(row0_sum, 1.0) {
+        println("FAIL: softmax row sum != 1.0")
+        return 1
+    }
+
+    println("2. Testing Reverse-Mode Autograd Tape (polynomial + tanh)...");
+    // f(x, w) = (tanh(x * w) - 0.5)^2; verify df/dw matches numerical derivative
+    var tape = Tape::new()
+    let x = tape.leaf(2.0)
+    let w = tape.leaf(0.5)
+    let tgt = tape.leaf(0.5)
+    let p = tape.mul(x, w)
+    let h = tape.tanh_act(p)
+    let diff = tape.sub(h, tgt)
+    let loss = tape.square(diff)
+    tape.backward(loss)
+
+    let dw_ad = tape.grad_of(w)
+    // Finite diff at w = 0.5 +/- 1e-5
+    let eps = 0.00001
+    var t_p = Tape::new()
+    let tp_loss = t_p.square(t_p.sub(t_p.tanh_act(t_p.mul(t_p.leaf(2.0), t_p.leaf(0.5 + eps))), t_p.leaf(0.5)))
+    var t_m = Tape::new()
+    let tm_loss = t_m.square(t_m.sub(t_m.tanh_act(t_m.mul(t_m.leaf(2.0), t_m.leaf(0.5 - eps))), t_m.leaf(0.5)))
+    let dw_num = (t_p.val_of(tp_loss) - t_m.val_of(tm_loss)) / (2.0 * eps)
+    if !approx_eq(dw_ad, dw_num, 0.001) {
+        println("FAIL: autograd gradient mismatch vs numerical check")
+        return 1
+    }
+
+    println("3. Running gradient descent training loop...");
+    var weight = 0.1
+    let lr = 0.25
+    var first_loss = 0.0
+    var last_loss = 0.0
+    for step in 0..30 {
+        var tr = Tape::new()
+        let xw = tr.leaf(weight)
+        let pred = tr.tanh_act(tr.mul(tr.leaf(1.5), xw))
+        let l = tr.square(tr.sub(pred, tr.leaf(0.8)))
+        tr.backward(l)
+        if step == 0 { first_loss = tr.val_of(l) }
+        last_loss = tr.val_of(l)
+        weight -= lr * tr.grad_of(xw)
+    }
+    if last_loss >= first_loss * 0.05 {
+        println("FAIL: gradient descent did not converge")
+        return 1
+    }
+
+    println("rad-ml tests PASSED")
+    return 0
+}

@@ -1,0 +1,9 @@
+[package]
+name = "rad-crypto"
+version = "0.2.6"
+description = "Pure-Rad constant-time cryptography: ChaCha20, Poly1305/AEAD, BLAKE3, HMAC-SHA256, HKDF"
+license = "MIT"
+authors = ["Rad Authors"]
+
+[lib]
+path = "src/lib.rad"

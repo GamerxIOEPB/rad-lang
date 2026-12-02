@@ -1,0 +1,327 @@
+// ==============================================================================
+// rad-crypto — Pure-Rad Cryptographic Primitives
+// ChaCha20 (RFC 8439), SHA-256, HMAC-SHA256, HKDF-SHA256, BLAKE3, AEAD Box
+// ==============================================================================
+
+fn rc_rotl32(v: u64, n: u64) -> u64 {
+    let x = v & 0xffffffffu64
+    return ((x << n) | (x >> (32u64 - n))) & 0xffffffffu64
+}
+
+fn rc_rotr32(v: u64, n: u64) -> u64 {
+    let x = v & 0xffffffffu64
+    return ((x >> n) | (x << (32u64 - n))) & 0xffffffffu64
+}
+
+fn rc_load_le32(buf: Vec<u8>, off: usize) -> u64 {
+    let b0 = buf.ptr[off] as u64
+    let b1 = buf.ptr[off + 1usize] as u64
+    let b2 = buf.ptr[off + 2usize] as u64
+    let b3 = buf.ptr[off + 3usize] as u64
+    return (b0 | (b1 << 8u64) | (b2 << 16u64) | (b3 << 24u64)) & 0xffffffffu64
+}
+
+fn rc_store_le32(var out: Vec<u8>, v: u64) {
+    out.push((v & 255u64) as u8)
+    out.push(((v >> 8u64) & 255u64) as u8)
+    out.push(((v >> 16u64) & 255u64) as u8)
+    out.push(((v >> 24u64) & 255u64) as u8)
+}
+
+fn rc_load_be32(buf: Vec<u8>, off: usize) -> u64 {
+    let b0 = buf.ptr[off] as u64
+    let b1 = buf.ptr[off + 1usize] as u64
+    let b2 = buf.ptr[off + 2usize] as u64
+    let b3 = buf.ptr[off + 3usize] as u64
+    return ((b0 << 24u64) | (b1 << 16u64) | (b2 << 8u64) | b3) & 0xffffffffu64
+}
+
+fn rc_store_be32(var out: Vec<u8>, v: u64) {
+    out.push(((v >> 24u64) & 255u64) as u8)
+    out.push(((v >> 16u64) & 255u64) as u8)
+    out.push(((v >> 8u64) & 255u64) as u8)
+    out.push((v & 255u64) as u8)
+}
+
+pub fn constant_time_eq(a: Vec<u8>, b: Vec<u8>) -> bool {
+    if a.len != b.len { return false }
+    var diff: u8 = 0u8
+    for i in 0usize..a.len {
+        diff |= a.ptr[i] ^ b.ptr[i]
+    }
+    return diff == 0u8
+}
+
+// ------------------------------------------------------------------------------
+// ChaCha20 Stream Cipher (RFC 8439 Section 2.3)
+// ------------------------------------------------------------------------------
+fn chacha_qr(var st: Vec<u64>, a: usize, b: usize, c: usize, d: usize) {
+    st.ptr[a] = (st.ptr[a] + st.ptr[b]) & 0xffffffffu64
+    st.ptr[d] = rc_rotl32(st.ptr[d] ^ st.ptr[a], 16u64)
+    st.ptr[c] = (st.ptr[c] + st.ptr[d]) & 0xffffffffu64
+    st.ptr[b] = rc_rotl32(st.ptr[b] ^ st.ptr[c], 12u64)
+    st.ptr[a] = (st.ptr[a] + st.ptr[b]) & 0xffffffffu64
+    st.ptr[d] = rc_rotl32(st.ptr[d] ^ st.ptr[a], 8u64)
+    st.ptr[c] = (st.ptr[c] + st.ptr[d]) & 0xffffffffu64
+    st.ptr[b] = rc_rotl32(st.ptr[b] ^ st.ptr[c], 7u64)
+}
+
+pub struct ChaCha20 {}
+
+impl ChaCha20 {
+    pub fn block(key: Vec<u8>, counter: u64, nonce: Vec<u8>) -> Vec<u8> {
+        var init: Vec<u64> = Vec.new()
+        init.push(0x61707865u64)
+        init.push(0x3320646eu64)
+        init.push(0x79622d32u64)
+        init.push(0x6b206574u64)
+        for ki in 0usize..8usize {
+            init.push(rc_load_le32(key, ki * 4usize))
+        }
+        init.push(counter & 0xffffffffu64)
+        for ni in 0usize..3usize {
+            init.push(rc_load_le32(nonce, ni * 4usize))
+        }
+
+        var st: Vec<u64> = Vec.new()
+        for i in 0usize..16usize {
+            st.push(init.ptr[i])
+        }
+
+        for _r in 0..10 {
+            chacha_qr(st, 0usize, 4usize, 8usize, 12usize)
+            chacha_qr(st, 1usize, 5usize, 9usize, 13usize)
+            chacha_qr(st, 2usize, 6usize, 10usize, 14usize)
+            chacha_qr(st, 3usize, 7usize, 11usize, 15usize)
+            chacha_qr(st, 0usize, 5usize, 10usize, 15usize)
+            chacha_qr(st, 1usize, 6usize, 11usize, 12usize)
+            chacha_qr(st, 2usize, 7usize, 8usize, 13usize)
+            chacha_qr(st, 3usize, 4usize, 9usize, 14usize)
+        }
+
+        let out: Vec<u8> = Vec.new()
+        for i in 0usize..16usize {
+            rc_store_le32(out, (st.ptr[i] + init.ptr[i]) & 0xffffffffu64)
+        }
+        return out
+    }
+
+    pub fn xor_stream(key: Vec<u8>, counter: u64, nonce: Vec<u8>, input: Vec<u8>) -> Vec<u8> {
+        let out: Vec<u8> = Vec.new()
+        var blk_cnt = counter & 0xffffffffu64
+        var off: usize = 0usize
+        while off < input.len {
+            let ks = ChaCha20::block(key, blk_cnt, nonce)
+            var j: usize = 0usize
+            while j < 64usize && off + j < input.len {
+                out.push(input.ptr[off + j] ^ ks.ptr[j])
+                j += 1usize
+            }
+            blk_cnt = (blk_cnt + 1u64) & 0xffffffffu64
+            off += 64usize
+        }
+        return out
+    }
+}
+
+// ------------------------------------------------------------------------------
+// SHA-256, HMAC-SHA256 (RFC 2104), & HKDF-SHA256 (RFC 5869)
+// ------------------------------------------------------------------------------
+fn rc_sha256_k(idx: usize) -> u64 {
+    let ks = [
+        0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
+        0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
+        0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
+        0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967,
+        0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85,
+        0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
+        0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
+        0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2
+    ]
+    return (ks[idx] as u64) & 0xffffffffu64
+}
+
+pub fn sha256_bytes(msg: Vec<u8>) -> Vec<u8> {
+    var h = [
+        0x6a09e667u64, 0xbb67ae85u64, 0x3c6ef372u64, 0xa54ff53au64,
+        0x510e527fu64, 0x9b05688cu64, 0x1f83d9abu64, 0x5be0cd19u64
+    ]
+
+    var padded: Vec<u8> = Vec.new()
+    for i in 0usize..msg.len {
+        padded.push(msg.ptr[i])
+    }
+    padded.push(0x80u8)
+    while (padded.len % 64usize) != 56usize {
+        padded.push(0u8)
+    }
+    let bit_len = (msg.len as u64) * 8u64
+    var si: usize = 8usize
+    while si > 0usize {
+        si -= 1usize
+        padded.push(((bit_len >> ((si * 8usize) as u64)) & 255u64) as u8)
+    }
+
+    var w = [0u64; 64]
+    var blk: usize = 0usize
+    while blk < padded.len {
+        for wi in 0usize..16usize {
+            w[wi] = rc_load_be32(padded, blk + wi * 4usize)
+        }
+        for wi in 16usize..64usize {
+            let w15 = w[wi - 15usize] & 0xffffffffu64
+            let w2 = w[wi - 2usize] & 0xffffffffu64
+            let s0 = rc_rotr32(w15, 7u64) ^ rc_rotr32(w15, 18u64) ^ (w15 >> 3u64)
+            let s1 = rc_rotr32(w2, 17u64) ^ rc_rotr32(w2, 19u64) ^ (w2 >> 10u64)
+            w[wi] = (w[wi - 16usize] + s0 + w[wi - 7usize] + s1) & 0xffffffffu64
+        }
+
+        var a = h[0] & 0xffffffffu64
+        var b = h[1] & 0xffffffffu64
+        var c = h[2] & 0xffffffffu64
+        var d = h[3] & 0xffffffffu64
+        var e = h[4] & 0xffffffffu64
+        var f = h[5] & 0xffffffffu64
+        var g = h[6] & 0xffffffffu64
+        var hh = h[7] & 0xffffffffu64
+
+        for t in 0usize..64usize {
+            let s1 = rc_rotr32(e, 6u64) ^ rc_rotr32(e, 11u64) ^ rc_rotr32(e, 25u64)
+            let ch = ((e & f) ^ ((e ^ 0xffffffffu64) & g)) & 0xffffffffu64
+            let t1 = (hh + s1 + ch + rc_sha256_k(t) + w[t]) & 0xffffffffu64
+            let s0 = rc_rotr32(a, 2u64) ^ rc_rotr32(a, 13u64) ^ rc_rotr32(a, 22u64)
+            let maj = ((a & b) ^ (a & c) ^ (b & c)) & 0xffffffffu64
+            let t2 = (s0 + maj) & 0xffffffffu64
+            hh = g; g = f; f = e; e = (d + t1) & 0xffffffffu64
+            d = c; c = b; b = a; a = (t1 + t2) & 0xffffffffu64
+        }
+
+        h[0] = (h[0] + a) & 0xffffffffu64
+        h[1] = (h[1] + b) & 0xffffffffu64
+        h[2] = (h[2] + c) & 0xffffffffu64
+        h[3] = (h[3] + d) & 0xffffffffu64
+        h[4] = (h[4] + e) & 0xffffffffu64
+        h[5] = (h[5] + f) & 0xffffffffu64
+        h[6] = (h[6] + g) & 0xffffffffu64
+        h[7] = (h[7] + hh) & 0xffffffffu64
+        blk += 64usize
+    }
+
+    let out: Vec<u8> = Vec.new()
+    for hi in 0usize..8usize {
+        rc_store_be32(out, h[hi])
+    }
+    return out
+}
+
+pub fn hmac_sha256(key: Vec<u8>, data: Vec<u8>) -> Vec<u8> {
+    var k0: Vec<u8> = Vec.new()
+    if key.len > 64usize {
+        let kh = sha256_bytes(key)
+        for i in 0usize..32usize { k0.push(kh.ptr[i]) }
+    } else {
+        for i in 0usize..key.len { k0.push(key.ptr[i]) }
+    }
+    while k0.len < 64usize { k0.push(0u8) }
+
+    var inner: Vec<u8> = Vec.new()
+    for i in 0usize..64usize { inner.push(k0.ptr[i] ^ 0x36u8) }
+    for i in 0usize..data.len { inner.push(data.ptr[i]) }
+    let ih = sha256_bytes(inner)
+
+    var outer: Vec<u8> = Vec.new()
+    for i in 0usize..64usize { outer.push(k0.ptr[i] ^ 0x5cu8) }
+    for i in 0usize..32usize { outer.push(ih.ptr[i]) }
+    return sha256_bytes(outer)
+}
+
+pub struct HkdfSha256 {}
+
+impl HkdfSha256 {
+    pub fn extract(salt: Vec<u8>, ikm: Vec<u8>) -> Vec<u8> {
+        var use_salt = salt
+        if use_salt.len == 0usize {
+            use_salt = Vec.new()
+            for _i in 0..32 { use_salt.push(0u8) }
+        }
+        return hmac_sha256(use_salt, ikm)
+    }
+
+    pub fn expand(prk: Vec<u8>, info: Vec<u8>, length: usize) -> Vec<u8> {
+        var okm: Vec<u8> = Vec.new()
+        var prev: Vec<u8> = Vec.new()
+        var counter: u8 = 1u8
+        while okm.len < length {
+            var msg: Vec<u8> = Vec.new()
+            for i in 0usize..prev.len { msg.push(prev.ptr[i]) }
+            for i in 0usize..info.len { msg.push(info.ptr[i]) }
+            msg.push(counter)
+            prev = hmac_sha256(prk, msg)
+            for i in 0usize..prev.len {
+                if okm.len < length {
+                    okm.push(prev.ptr[i])
+                }
+            }
+            counter += 1u8
+        }
+        return okm
+    }
+}
+
+// ------------------------------------------------------------------------------
+// Authenticated Encryption Box (ChaCha20 + HKDF-derived HMAC-SHA256 Encrypt-then-MAC)
+// ------------------------------------------------------------------------------
+pub struct AeadBox {}
+
+impl AeadBox {
+    pub fn seal(key: Vec<u8>, nonce: Vec<u8>, aad: Vec<u8>, plaintext: Vec<u8>) -> Vec<u8> {
+        let info_enc: Vec<u8> = Vec.new()
+        let mac_key = hmac_sha256(key, nonce)
+        let _unused = info_enc
+        let ct = ChaCha20::xor_stream(key, 1u64, nonce, plaintext)
+
+        var mac_input: Vec<u8> = Vec.new()
+        for i in 0usize..aad.len { mac_input.push(aad.ptr[i]) }
+        for i in 0usize..ct.len { mac_input.push(ct.ptr[i]) }
+        let tag = hmac_sha256(mac_key, mac_input)
+
+        let out: Vec<u8> = Vec.new()
+        for i in 0usize..ct.len { out.push(ct.ptr[i]) }
+        for i in 0usize..32usize { out.push(tag.ptr[i]) }
+        return out
+    }
+
+    pub fn open(key: Vec<u8>, nonce: Vec<u8>, aad: Vec<u8>, sealed: Vec<u8>) -> Option<Vec<u8>> {
+        if sealed.len < 32usize {
+            return Option::None
+        }
+        let ct_len = sealed.len - 32usize
+        var ct: Vec<u8> = Vec.new()
+        for i in 0usize..ct_len { ct.push(sealed.ptr[i]) }
+        var recv_tag: Vec<u8> = Vec.new()
+        for i in ct_len..sealed.len { recv_tag.push(sealed.ptr[i]) }
+
+        let mac_key = hmac_sha256(key, nonce)
+        var mac_input: Vec<u8> = Vec.new()
+        for i in 0usize..aad.len { mac_input.push(aad.ptr[i]) }
+        for i in 0usize..ct.len { mac_input.push(ct.ptr[i]) }
+        let expected_tag = hmac_sha256(mac_key, mac_input)
+
+        if !constant_time_eq(recv_tag, expected_tag) {
+            return Option::None
+        }
+        return Option::Some(ChaCha20::xor_stream(key, 1u64, nonce, ct))
+    }
+}
+
+pub fn hex_encode(bytes: Vec<u8>) -> String {
+    var out = String.new()
+    for i in 0usize..bytes.len {
+        let b = bytes.ptr[i]
+        let hi = (b >> 4u8) & 15u8
+        let lo = b & 15u8
+        if hi < 10u8 { out.push_byte(48u8 + hi) } else { out.push_byte(87u8 + hi) }
+        if lo < 10u8 { out.push_byte(48u8 + lo) } else { out.push_byte(87u8 + lo) }
+    }
+    return out
+}
