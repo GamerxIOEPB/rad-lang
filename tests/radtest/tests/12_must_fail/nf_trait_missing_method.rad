@@ -1,0 +1,14 @@
+trait ReqTrait {
+    fn must_impl(self) -> i64;
+}
+
+struct EmptyImpl {
+    x: i64,
+}
+
+impl ReqTrait for EmptyImpl {}
+
+fn main() {
+    let e = EmptyImpl { x: 1 }
+    println(e.x)
+}

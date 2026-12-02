@@ -1,0 +1,20 @@
+import "../src/lib.rad";
+
+fn main() -> i32 {
+    var doc = PdfDocument::new(612i64, 792i64)
+    let p0 = doc.add_page()
+    doc.pages.ptr[p0].set_rgb_stroke(0.1, 0.3, 0.8)
+    doc.pages.ptr[p0].draw_rect(50i64, 680i64, 512i64, 60i64, false)
+    doc.pages.ptr[p0].draw_text(72i64, 705i64, 18i64, "Rad v0.2.6 PDF Engine (Pure Rad)")
+
+    let bytes = doc.to_bytes()
+    if bytes.len < 200usize { return 1 }
+    if bytes.ptr[0] != 37u8 || bytes.ptr[1] != 80u8 || bytes.ptr[2] != 68u8 || bytes.ptr[3] != 70u8 {
+        return 2
+    }
+
+    bytes.drop()
+    doc.drop()
+    println("rad-pdf tests PASSED")
+    return 0
+}

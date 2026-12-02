@@ -1,0 +1,19 @@
+import "../src/lib.rad";
+
+fn main() -> i32 {
+    let c = CronExpr::parse("*/15 9-17 * * 1-5").unwrap()
+    if !c.matches(0i64, 9i64, 1i64, 1i64, 1i64) { return 1 }
+    if !c.matches(45i64, 17i64, 20i64, 6i64, 5i64) { return 2 }
+    if c.matches(10i64, 9i64, 1i64, 1i64, 1i64) { return 3 }
+    if c.matches(0i64, 9i64, 1i64, 1i64, 0i64) { return 4 }
+
+    // 1970-01-01 00:00:00 UTC is Thursday (dow=4)
+    let c2 = CronExpr::parse("30 10 * * *").unwrap()
+    let nxt = c2.next_after_utc(0i64).unwrap()
+    if nxt != 10i64 * 3600i64 + 30i64 * 60i64 { return 5 }
+
+    var ce = c; ce.drop()
+    var ce2 = c2; ce2.drop()
+    println("rad-cron tests PASSED")
+    return 0
+}

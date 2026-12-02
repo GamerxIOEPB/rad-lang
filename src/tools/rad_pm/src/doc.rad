@@ -681,15 +681,45 @@ pub fn cmd_doc(argc: i32, argv: *raw *raw u8, argv0: str) -> i32 {
         if it.doc_comment.len() > 0usize {
             let doc_lines = split_source_lines(it.doc_comment);
             var dli = 0usize;
+            var in_code = false;
+            var in_list = false;
             while dli < doc_lines.len {
                 let dl = doc_lines.ptr[dli].as_ptr() as str;
-                if str_len(dl) > 0usize {
+                if str_starts_with(dl, "```") {
+                    if in_list { html.push_str("</ul>\n"); in_list = false; }
+                    if !in_code {
+                        html.push_str("<pre style=\"background:var(--code-bg);padding:10px;border-radius:6px;\"><code>");
+                        in_code = true;
+                    } else {
+                        html.push_str("</code></pre>\n");
+                        in_code = false;
+                    }
+                } else if in_code {
+                    html.push_str(html_escape(dl).as_ptr() as str);
+                    html.push_str("\n");
+                } else if str_starts_with(dl, "- ") || str_starts_with(dl, "* ") {
+                    if !in_list { html.push_str("<ul>\n"); in_list = true; }
+                    html.push_str("<li>");
+                    html.push_str(html_escape((dl as usize + 2usize) as str).as_ptr() as str);
+                    html.push_str("</li>\n");
+                } else if str_starts_with(dl, "# ") {
+                    if in_list { html.push_str("</ul>\n"); in_list = false; }
+                    html.push_str("<h4>");
+                    html.push_str(html_escape((dl as usize + 2usize) as str).as_ptr() as str);
+                    html.push_str("</h4>\n");
+                } else if str_len(dl) > 0usize {
+                    if in_list { html.push_str("</ul>\n"); in_list = false; }
                     html.push_str("<p>");
                     html.push_str(html_escape(dl).as_ptr() as str);
                     html.push_str("</p>\n");
+                } else if in_list {
+                    html.push_str("</ul>\n");
+                    in_list = false;
                 }
                 dli = dli + 1usize;
             }
+            if in_list { html.push_str("</ul>\n"); }
+            if in_code { html.push_str("</code></pre>\n"); }
         } else {
             html.push_str("<p><em>No documentation provided.</em></p>\n");
         }

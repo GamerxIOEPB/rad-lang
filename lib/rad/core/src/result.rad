@@ -69,28 +69,28 @@ impl Result<T, E> {
         return Option.None;
     }
 
-    pub fn map<U>(res: Result<T, E>, f: fn(T) -> U) -> Result<U, E> {
+    pub fn map<U>(res: Result<T, E>, f: closure(T) -> U) -> Result<U, E> {
         if res.tag == 1i64 {
             return Result.Ok(f(res.val as T));
         }
         return Result.Err(res.val as E);
     }
 
-    pub fn map_err<F>(res: Result<T, E>, f: fn(E) -> F) -> Result<T, F> {
+    pub fn map_err<F>(res: Result<T, E>, f: closure(E) -> F) -> Result<T, F> {
         if res.tag == 0i64 {
             return Result.Err(f(res.val as E));
         }
         return Result.Ok(res.val as T);
     }
 
-    pub fn and_then<U>(res: Result<T, E>, f: fn(T) -> Result<U, E>) -> Result<U, E> {
+    pub fn and_then<U>(res: Result<T, E>, f: closure(T) -> Result<U, E>) -> Result<U, E> {
         if res.tag == 1i64 {
             return f(res.val as T);
         }
         return Result.Err(res.val as E);
     }
 
-    pub fn unwrap_or_else(res: Result<T, E>, f: fn(E) -> T) -> T {
+    pub fn unwrap_or_else(res: Result<T, E>, f: closure(E) -> T) -> T {
         if res.tag == 1i64 {
             return res.val as T;
         }
@@ -107,7 +107,7 @@ impl<T, E> Result<T, E> {
         return false
     }
 
-    pub fn or_else<F>(res: Result<T, E>, f: fn(E) -> Result<T, F>) -> Result<T, F> {
+    pub fn or_else<F>(res: Result<T, E>, f: closure(E) -> Result<T, F>) -> Result<T, F> {
         if res.is_ok() {
             return Result.Ok(res.unwrap())
         }

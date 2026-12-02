@@ -21,6 +21,7 @@ fn handle_initialize(id: i64) {
     res.push_str("\"codeActionProvider\":true,")
     res.push_str("\"inlayHintProvider\":true,")
     res.push_str("\"workspaceSymbolProvider\":true,")
+    res.push_str("\"semanticTokensProvider\":{\"legend\":{\"tokenTypes\":[\"keyword\",\"type\",\"function\",\"variable\",\"string\",\"number\",\"comment\"],\"tokenModifiers\":[]},\"full\":true},")
     res.push_str("\"documentFormattingProvider\":true")
     res.push_str("},\"serverInfo\":{\"name\":\"rad-lsp\",\"version\":\"0.2.6\"}}")
     lsp_send_result(id, res.as_ptr() as str)
@@ -1220,7 +1221,28 @@ fn handle_references(id: i64, uri: str, doc_text: String, line: i64, col: i64) {
     lsp_send_result(id, refs.as_ptr() as str)
 }
 
-// Rename symbol handler (WorkspaceEdit)
+// Rename symbol handler (Multi-file WorkspaceEdit)
+fn handle_prepare_rename(id: i64, doc_text: String, line: i64, col: i64) {
+    let sym = get_symbol_at_position(doc_text, line, col)
+    let s = sym.as_ptr() as str
+    if str_len(s) == 0usize {
+        lsp_send_null(id)
+        return
+    }
+    var out = String.from_str("{\"range\":{\"start\":{\"line\":")
+    out.push_str(int_to_str(line as i32).as_ptr() as str)
+    out.push_str(",\"character\":")
+    out.push_str(int_to_str(col as i32).as_ptr() as str)
+    out.push_str("},\"end\":{\"line\":")
+    out.push_str(int_to_str(line as i32).as_ptr() as str)
+    out.push_str(",\"character\":")
+    out.push_str(int_to_str((col + (str_len(s) as i64)) as i32).as_ptr() as str)
+    out.push_str("}},\"placeholder\":\"")
+    out.push_str(s)
+    out.push_str("\"}")
+    lsp_send_result(id, out.as_ptr() as str)
+}
+
 fn handle_rename(id: i64, uri: str, doc_text: String, line: i64, col: i64, new_name: str) {
     let sym = get_symbol_at_position(doc_text, line, col)
     let s = sym.as_ptr() as str
@@ -1233,10 +1255,38 @@ fn handle_rename(id: i64, uri: str, doc_text: String, line: i64, col: i64, new_n
     edits.push_str("{\"changes\":{\"")
     edits.push_str(uri)
     edits.push_str("\":[")
-
     let _edit_count = lsp_append_symbol_occurrences(uri, doc_text, s, true, new_name, edits, 0usize)
+    edits.push_str("]")
 
-    edits.push_str("]}}")
+    let flist_p = make_tmp_path("rad_lsp_ren", ".txt")
+    var fcmd = String.from_str("find . -maxdepth 4 -type f -name '*.rad' -not -path './target/*' -not -path './.git/*' > ")
+    fcmd.push_str(flist_p.as_ptr() as str)
+    fcmd.push_str(" 2>/dev/null")
+    let _f = system(fcmd.as_ptr() as str)
+    let flist = read_file_str(flist_p.as_ptr() as str)
+    let _rm = remove(flist_p.as_ptr() as str)
+    let files = split_source_lines(flist)
+    var fi: usize = 0usize
+    while fi < files.len {
+        let fpath = files.ptr[fi].as_ptr() as str
+        if str_len(fpath) > 0usize && !str_ends_with(uri, fpath) {
+            let content = read_file_str(fpath)
+            if str_contains(content.as_ptr() as str, s) {
+                var tmp_edits = String.new()
+                let cnt = lsp_append_symbol_occurrences(fpath, content, s, true, new_name, tmp_edits, 0usize)
+                if cnt > 0usize {
+                    edits.push_str(",\"file://")
+                    edits.push_str(fpath)
+                    edits.push_str("\":[")
+                    edits.push_str(tmp_edits.as_ptr() as str)
+                    edits.push_str("]")
+                }
+            }
+        }
+        fi += 1usize
+    }
+
+    edits.push_str("}}")
     lsp_send_result(id, edits.as_ptr() as str)
 }
 
@@ -1543,6 +1593,7 @@ fn handle_formatting(id: i64, doc_text: String) {
 fn handle_code_action(id: i64, uri: str, text: str, line: i64) {
     let lines = split_source_lines(text)
     var out = String.from_str("[")
+    var emitted: usize = 0usize
     if line >= 0i64 && (line as usize) < lines.len {
         let lstr = lines.ptr[line as usize].as_ptr() as str
         let p = lstr as *raw u8
@@ -1561,9 +1612,117 @@ fn handle_code_action(id: i64, uri: str, text: str, line: i64) {
             out.push_str(",\"character\":")
             out.push_str(int_to_str((i + 3usize) as i32).as_ptr() as str)
             out.push_str("}},\"newText\":\"let\"}]}}}")
+            emitted += 1usize
+        }
+        if str_contains(lstr, "match ") {
+            if emitted > 0usize { out.push_str(",") }
+            out.push_str("{\"title\":\"Add wildcard match arm '_ => {}'\",\"kind\":\"quickfix\",\"edit\":{\"changes\":{\"")
+            out.push_str(uri)
+            out.push_str("\":[{\"range\":{\"start\":{\"line\":")
+            out.push_str(int_to_str((line + 1i64) as i32).as_ptr() as str)
+            out.push_str(",\"character\":0},\"end\":{\"line\":")
+            out.push_str(int_to_str((line + 1i64) as i32).as_ptr() as str)
+            out.push_str(",\"character\":0}},\"newText\":\"        _ => {},\\n\"}]}}}")
         }
     }
     out.push_str("]")
+    lsp_send_result(id, out.as_ptr() as str)
+}
+
+fn lsp_is_kw_token(w: str) -> bool {
+    return str_eq(w, "fn") || str_eq(w, "let") || str_eq(w, "var") || str_eq(w, "struct") || str_eq(w, "enum") || str_eq(w, "trait") || str_eq(w, "impl") || str_eq(w, "pub") || str_eq(w, "if") || str_eq(w, "else") || str_eq(w, "while") || str_eq(w, "for") || str_eq(w, "in") || str_eq(w, "match") || str_eq(w, "return") || str_eq(w, "import") || str_eq(w, "async") || str_eq(w, "await") || str_eq(w, "defer") || str_eq(w, "true") || str_eq(w, "false")
+}
+
+fn lsp_is_type_token(w: str) -> bool {
+    let p = w as *raw u8
+    if (p as usize) == 0usize || p[0] == 0u8 { return false }
+    if p[0] >= 65u8 && p[0] <= 90u8 { return true }
+    return str_eq(w, "i64") || str_eq(w, "i32") || str_eq(w, "u64") || str_eq(w, "u32") || str_eq(w, "u8") || str_eq(w, "usize") || str_eq(w, "isize") || str_eq(w, "f64") || str_eq(w, "f32") || str_eq(w, "bool") || str_eq(w, "str")
+}
+
+fn handle_semantic_tokens_full(id: i64, text: str) {
+    let lines = split_source_lines(text)
+    var out = String.from_str("{\"data\":[")
+    var prev_l: i32 = 0
+    var prev_c: i32 = 0
+    var count: usize = 0usize
+    var li: usize = 0usize
+    while li < lines.len {
+        let lstr = lines.ptr[li].as_ptr() as str
+        let p = lstr as *raw u8
+        let n = str_len(lstr)
+        var i: usize = 0usize
+        while i < n {
+            let ch = p[i]
+            if ch == 32u8 || ch == 9u8 { i += 1usize; continue }
+            if ch == 47u8 && i + 1usize < n && p[i + 1usize] == 47u8 {
+                let dl = (li as i32) - prev_l
+                let dc = if dl == 0 { (i as i32) - prev_c } else { i as i32 }
+                if count > 0usize { out.push_str(",") }
+                out.push_str(int_to_str(dl).as_ptr() as str)
+                out.push_str(","); out.push_str(int_to_str(dc).as_ptr() as str)
+                out.push_str(","); out.push_str(int_to_str((n - i) as i32).as_ptr() as str)
+                out.push_str(",6,0")
+                prev_l = li as i32; prev_c = i as i32; count += 1usize
+                break
+            }
+            if ch == 34u8 {
+                let start = i
+                i += 1usize
+                while i < n && p[i] != 34u8 {
+                    if p[i] == 92u8 && i + 1usize < n { i += 2usize } else { i += 1usize }
+                }
+                if i < n { i += 1usize }
+                let dl = (li as i32) - prev_l
+                let dc = if dl == 0 { (start as i32) - prev_c } else { start as i32 }
+                if count > 0usize { out.push_str(",") }
+                out.push_str(int_to_str(dl).as_ptr() as str)
+                out.push_str(","); out.push_str(int_to_str(dc).as_ptr() as str)
+                out.push_str(","); out.push_str(int_to_str((i - start) as i32).as_ptr() as str)
+                out.push_str(",4,0")
+                prev_l = li as i32; prev_c = start as i32; count += 1usize
+                continue
+            }
+            if ch >= 48u8 && ch <= 57u8 {
+                let start = i
+                while i < n && ((p[i] >= 48u8 && p[i] <= 57u8) || p[i] == 46u8 || p[i] == 120u8 || (p[i] >= 97u8 && p[i] <= 102u8)) { i += 1usize }
+                let dl = (li as i32) - prev_l
+                let dc = if dl == 0 { (start as i32) - prev_c } else { start as i32 }
+                if count > 0usize { out.push_str(",") }
+                out.push_str(int_to_str(dl).as_ptr() as str)
+                out.push_str(","); out.push_str(int_to_str(dc).as_ptr() as str)
+                out.push_str(","); out.push_str(int_to_str((i - start) as i32).as_ptr() as str)
+                out.push_str(",5,0")
+                prev_l = li as i32; prev_c = start as i32; count += 1usize
+                continue
+            }
+            if (ch >= 97u8 && ch <= 122u8) || (ch >= 65u8 && ch <= 90u8) || ch == 95u8 {
+                let start = i
+                var word = String.new()
+                while i < n && ((p[i] >= 97u8 && p[i] <= 122u8) || (p[i] >= 65u8 && p[i] <= 90u8) || (p[i] >= 48u8 && p[i] <= 57u8) || p[i] == 95u8) {
+                    word.push_byte(p[i]); i += 1usize
+                }
+                let ws = word.as_ptr() as str
+                var ttype: i32 = 3 // variable
+                if lsp_is_kw_token(ws) { ttype = 0 }
+                else if lsp_is_type_token(ws) { ttype = 1 }
+                else if i < n && p[i] == 40u8 { ttype = 2 }
+                let dl = (li as i32) - prev_l
+                let dc = if dl == 0 { (start as i32) - prev_c } else { start as i32 }
+                if count > 0usize { out.push_str(",") }
+                out.push_str(int_to_str(dl).as_ptr() as str)
+                out.push_str(","); out.push_str(int_to_str(dc).as_ptr() as str)
+                out.push_str(","); out.push_str(int_to_str((i - start) as i32).as_ptr() as str)
+                out.push_str(","); out.push_str(int_to_str(ttype).as_ptr() as str)
+                out.push_str(",0")
+                prev_l = li as i32; prev_c = start as i32; count += 1usize
+                continue
+            }
+            i += 1usize
+        }
+        li += 1usize
+    }
+    out.push_str("]}")
     lsp_send_result(id, out.as_ptr() as str)
 }
 
@@ -1644,7 +1803,7 @@ fn lsp_extract_ident_after(line: str, kw: str) -> String {
 
 fn handle_workspace_symbol(id: i64, query: str) {
     let flist_path = make_tmp_path("rad_lsp_ws", ".txt")
-    var fcmd = String.from_str("find src -type f -name '*.rad' > ")
+    var fcmd = String.from_str("find . -maxdepth 4 -type f -name '*.rad' -not -path './target/*' -not -path './.git/*' > ")
     fcmd.push_str(flist_path.as_ptr() as str)
     fcmd.push_str(" 2>/dev/null")
     let _f = system(fcmd.as_ptr() as str)
@@ -1785,6 +1944,12 @@ fn run_lsp_server(argv0: str) -> i32 {
             let uri = json_get_string(json, "uri")
             let doc_text = server.get_document(uri.as_ptr() as str)
             handle_formatting(id, doc_text)
+        } else if str_eq(m, "textDocument/prepareRename") {
+            let uri = json_get_string(json, "uri")
+            let line = json_get_int_field(json, "line")
+            let col = json_get_int_field(json, "character")
+            let doc_text = server.get_document(uri.as_ptr() as str)
+            handle_prepare_rename(id, doc_text, line, col)
         } else if str_eq(m, "textDocument/rename") {
             let uri = json_get_string(json, "uri")
             let line = json_get_int_field(json, "line")
@@ -1793,6 +1958,10 @@ fn run_lsp_server(argv0: str) -> i32 {
             let u = uri.as_ptr() as str
             let doc_text = server.get_document(u)
             handle_rename(id, u, doc_text, line, col, new_name.as_ptr() as str)
+        } else if str_eq(m, "textDocument/semanticTokens/full") {
+            let uri = json_get_string(json, "uri")
+            let doc_text = server.get_document(uri.as_ptr() as str)
+            handle_semantic_tokens_full(id, doc_text)
         } else if str_eq(m, "textDocument/codeAction") {
             let uri = json_get_string(json, "uri")
             let line = json_get_int_field(json, "line")

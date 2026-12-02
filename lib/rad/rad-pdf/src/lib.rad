@@ -1,0 +1,169 @@
+// ==============================================================================
+// rad-pdf — Zero-Dependency Pure-Rad PDF 1.4 Document Writer
+// ==============================================================================
+
+extern "C" {
+    fn fopen(filename: *raw u8, mode: *raw u8) -> *raw var u8;
+    fn fwrite(ptr: *raw u8, size: usize, count: usize, stream: *raw var u8) -> usize;
+    fn fclose(stream: *raw var u8) -> i32;
+}
+
+fn pdf_str_len(s: str) -> usize {
+    if (s as usize) == 0usize { return 0usize }
+    let p = s as *raw u8
+    var i: usize = 0usize
+    while p[i] != 0u8 { i += 1usize }
+    return i
+}
+
+fn pdf_push_str(var buf: Vec<u8>, s: str) {
+    let p = s as *raw u8
+    let n = pdf_str_len(s)
+    for i in 0usize..n { buf.push(p[i]) }
+}
+
+fn pdf_escape_text(s: str) -> String {
+    let p = s as *raw u8
+    let n = pdf_str_len(s)
+    var out = String.new()
+    for i in 0usize..n {
+        let ch = p[i]
+        if ch == 40u8 || ch == 41u8 || ch == 92u8 {
+            out.push_byte(92u8)
+        }
+        out.push_byte(ch)
+    }
+    return out
+}
+
+pub struct PdfPage {
+    pub width: i64,
+    pub height: i64,
+    pub ops: String,
+}
+
+impl PdfPage {
+    pub fn new(width: i64, height: i64) -> PdfPage {
+        return PdfPage { width: width, height: height, ops: String.new() }
+    }
+
+    pub fn draw_text(var self, x: i64, y: i64, size: i64, text: str) {
+        let esc = pdf_escape_text(text)
+        let line = f"BT /F1 {size} Tf {x} {y} Td ({esc.as_ptr() as str}) Tj ET\n"
+        self.ops.push_str(line.as_ptr() as str)
+    }
+
+    pub fn draw_rect(var self, x: i64, y: i64, w: i64, h: i64, fill: bool) {
+        let cmd = if fill { "f" } else { "S" }
+        let line = f"{x} {y} {w} {h} re {cmd}\n"
+        self.ops.push_str(line.as_ptr() as str)
+    }
+
+    pub fn draw_line(var self, x1: i64, y1: i64, x2: i64, y2: i64) {
+        let line = f"{x1} {y1} m {x2} {y2} l S\n"
+        self.ops.push_str(line.as_ptr() as str)
+    }
+
+    pub fn set_rgb_stroke(var self, r: f64, g: f64, b: f64) {
+        let line = f"{r} {g} {b} RG\n"
+        self.ops.push_str(line.as_ptr() as str)
+    }
+
+    pub fn set_rgb_fill(var self, r: f64, g: f64, b: f64) {
+        let line = f"{r} {g} {b} rg\n"
+        self.ops.push_str(line.as_ptr() as str)
+    }
+}
+
+pub struct PdfDocument {
+    pub pages: Vec<PdfPage>,
+    pub default_w: i64,
+    pub default_h: i64,
+}
+
+impl PdfDocument {
+    pub fn new(width: i64, height: i64) -> PdfDocument {
+        return PdfDocument { pages: Vec.new(), default_w: width, default_h: height }
+    }
+
+    pub fn add_page(var self) -> usize {
+        self.pages.push(PdfPage::new(self.default_w, self.default_h))
+        return self.pages.len - 1usize
+    }
+
+    pub fn to_bytes(self) -> Vec<u8> {
+        var out: Vec<u8> = Vec.new()
+        pdf_push_str(out, "%PDF-1.4\n")
+        var offsets: Vec<usize> = Vec.new()
+        let n_pages = self.pages.len
+        // Object layout:
+        // 1: Catalog, 2: Pages, 3: Font /F1
+        // For each page p (0..n_pages-1):
+        //   obj (4 + 2*p)     = Page
+        //   obj (4 + 2*p + 1) = Content stream
+        let total_objs = 3usize + n_pages * 2usize
+
+        // Obj 1: Catalog
+        offsets.push(out.len)
+        pdf_push_str(out, "1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n")
+
+        // Obj 2: Pages
+        offsets.push(out.len)
+        pdf_push_str(out, "2 0 obj\n<< /Type /Pages /Kids [")
+        for p in 0usize..n_pages {
+            let pid = 4usize + p * 2usize
+            let ks = f" {pid} 0 R"
+            pdf_push_str(out, ks.as_ptr() as str)
+        }
+        let cnt_s = f" ] /Count {n_pages} >>\nendobj\n"
+        pdf_push_str(out, cnt_s.as_ptr() as str)
+
+        // Obj 3: Font Helvetica
+        offsets.push(out.len)
+        pdf_push_str(out, "3 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>\nendobj\n")
+
+        for p in 0usize..n_pages {
+            let pg = self.pages.ptr[p]
+            let pid = 4usize + p * 2usize
+            let cid = pid + 1usize
+            offsets.push(out.len)
+            let pdict = f"{pid} 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {pg.width} {pg.height}] /Resources << /Font << /F1 3 0 R >> >> /Contents {cid} 0 R >>\nendobj\n"
+            pdf_push_str(out, pdict.as_ptr() as str)
+
+            offsets.push(out.len)
+            let slen = pg.ops.len()
+            let chdr = f"{cid} 0 obj\n<< /Length {slen} >>\nstream\n"
+            pdf_push_str(out, chdr.as_ptr() as str)
+            pdf_push_str(out, pg.ops.as_ptr() as str)
+            pdf_push_str(out, "\nendstream\nendobj\n")
+        }
+
+        let xref_off = out.len
+        let xhdr = f"xref\n0 {total_objs + 1usize}\n0000000000 65535 f \n"
+        pdf_push_str(out, xhdr.as_ptr() as str)
+        for oi in 0usize..offsets.len {
+            let off_s = f"{offsets.ptr[oi]:010} 00000 n \n"
+            pdf_push_str(out, off_s.as_ptr() as str)
+        }
+        let trl = f"trailer\n<< /Size {total_objs + 1usize} /Root 1 0 R >>\nstartxref\n{xref_off}\n%%EOF\n"
+        pdf_push_str(out, trl.as_ptr() as str)
+        offsets.drop()
+        return out
+    }
+
+    pub fn save(self, path: str) -> bool {
+        let data = self.to_bytes()
+        let fp = fopen(path as *raw u8, "wb" as *raw u8)
+        if (fp as usize) == 0usize {
+            data.drop()
+            return false
+        }
+        let written = fwrite(data.ptr as *raw u8, 1usize, data.len, fp)
+        let _c = fclose(fp)
+        let ok = written == data.len
+        data.drop()
+        return ok
+    }
+
+    pub fn drop(var self) { self.pages.drop() }
+}

@@ -283,4 +283,68 @@ fn make_tmp_path(prefix: str, ext: str) -> String {
     return path
 }
 
+fn fnv1a_feed_str(h_in: u64, s: str) -> u64 {
+    if (s as usize) == 0usize { return h_in }
+    let p = s as *raw u8
+    var h = h_in
+    var i: usize = 0usize
+    while p[i] != 0u8 {
+        h ^= p[i] as u64
+        h = h * 1099511628211u64
+        i += 1usize
+    }
+    return h
+}
+
+fn compute_project_digest(extra: str) -> String {
+    var h1: u64 = 14695981039346656037u64
+    var h2: u64 = 0xcbf29ce484222325u64 ^ 0x9e3779b97f4a7c15u64
+    h1 = fnv1a_feed_str(h1, extra)
+    h2 = fnv1a_feed_str(h2, extra)
+    if file_exists("rad.toml") {
+        let t = read_file_str("rad.toml")
+        h1 = fnv1a_feed_str(h1, t.as_ptr() as str)
+        h2 = fnv1a_feed_str(h2, t.as_ptr() as str)
+    }
+    if file_exists("rad.lock") {
+        let l = read_file_str("rad.lock")
+        h1 = fnv1a_feed_str(h1, l.as_ptr() as str)
+        h2 = fnv1a_feed_str(h2, l.as_ptr() as str)
+    }
+    let flist_p = make_tmp_path("rad_hash_files", ".txt")
+    var fcmd = String.from_str("find . -maxdepth 3 -type f -name '*.rad' -not -path './target/*' -not -path './.git/*' | sort > ")
+    fcmd.push_str(flist_p.as_ptr() as str)
+    fcmd.push_str(" 2>/dev/null")
+    let _f = system(fcmd.as_ptr() as str)
+    let flist = read_file_str(flist_p.as_ptr() as str)
+    let _rm = remove(flist_p.as_ptr() as str)
+    let lines = split_source_lines(flist)
+    var li: usize = 0usize
+    while li < lines.len {
+        let fpath = lines.ptr[li].as_ptr() as str
+        if str_len(fpath) > 0usize {
+            h1 = fnv1a_feed_str(h1, fpath)
+            let content = read_file_str(fpath)
+            h1 = fnv1a_feed_str(h1, content.as_ptr() as str)
+            h2 = fnv1a_feed_str(h2, content.as_ptr() as str)
+        }
+        li += 1usize
+    }
+    var out = String.new()
+    let hex_p = "0123456789abcdef" as *raw u8
+    var sh: i64 = 60i64
+    while sh >= 0i64 {
+        out.push_byte(hex_p[((h1 >> (sh as u64)) & 15u64) as usize])
+        sh -= 4i64
+    }
+    sh = 60i64
+    while sh >= 0i64 {
+        out.push_byte(hex_p[((h2 >> (sh as u64)) & 15u64) as usize])
+        sh -= 4i64
+    }
+    out.push_byte(0u8)
+    return out
+}
+
+
 

@@ -1,0 +1,4 @@
+[package]
+name = "rad-markdown"
+version = "0.2.6"
+description = "Zero-dependency pure-Rad Markdown parser with HTML and ANSI terminal renderers"

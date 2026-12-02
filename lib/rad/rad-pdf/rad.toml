@@ -1,0 +1,4 @@
+[package]
+name = "rad-pdf"
+version = "0.2.6"
+description = "Zero-dependency pure-Rad PDF 1.4 vector, text & document writer"

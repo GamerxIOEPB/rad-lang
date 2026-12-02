@@ -186,6 +186,25 @@ fn cmd_build(is_release: bool, target_triple: str, argv0: str) -> i32 {
         return 1
     }
 
+    // Check incremental build cache
+    var cache_extra = String.new()
+    if is_release { cache_extra.push_str("release|") } else { cache_extra.push_str("debug|") }
+    cache_extra.push_str(target_triple)
+    let cur_digest = compute_project_digest(cache_extra.as_ptr() as str)
+    var cache_path = String.new()
+    cache_path.push_str(out_dir.as_ptr() as str)
+    cache_path.push_str("/.rad_build_cache")
+    let use_cache_env = getenv("RAD_NO_CACHE")
+    let bypass_cache = (use_cache_env as usize) != 0usize && str_eq(use_cache_env as str, "1")
+    if !bypass_cache && file_exists(bin_path.as_ptr() as str) && file_exists(cache_path.as_ptr() as str) {
+        let prev_digest = read_file_str(cache_path.as_ptr() as str)
+        if str_eq(prev_digest.as_ptr() as str, cur_digest.as_ptr() as str) {
+            print("Up-to-date (cached build): ")
+            println(bin_path.as_ptr() as str)
+            return 0
+        }
+    }
+
     let radc_bin = find_radc_compiler(argv0)
     if !is_executable_radc(radc_bin.as_ptr() as str) {
         println("error: radc compiler not found or not executable.")
@@ -222,6 +241,7 @@ fn cmd_build(is_release: bool, target_triple: str, argv0: str) -> i32 {
     }
 
     if build_ok {
+        let _wc = write_file_str(cache_path.as_ptr() as str, cur_digest.as_ptr() as str)
         println("Finished build successfully.")
         return 0
     } else {

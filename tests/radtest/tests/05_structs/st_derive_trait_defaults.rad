@@ -1,0 +1,32 @@
+#[derive(Debug, Clone, PartialEq)]
+struct Item {
+    id: i64,
+    label: String,
+}
+
+trait Greeter {
+    fn prefix(self) -> str;
+    fn greet(self) -> String {
+        return f"Hello, {self.prefix()}!"
+    }
+}
+
+struct User {
+    name: str,
+}
+
+impl Greeter for User {
+    pub fn prefix(self) -> str {
+        return self.name
+    }
+}
+
+fn main() {
+    let a = Item { id: 7, label: String.from_str("core") }
+    let b = a.clone()
+    let c = Item { id: 8, label: String.from_str("core") }
+    println("dbg={a.debug().as_ptr() as str}")
+    println("eq={a.eq(b)},{a.eq(c)}")
+    let u = User { name: "Rad" }
+    println("tr={u.greet().as_ptr() as str}")
+}

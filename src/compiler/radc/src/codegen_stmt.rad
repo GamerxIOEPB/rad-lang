@@ -432,6 +432,8 @@ impl Codegen {
                 if str_len(src_struct) > 0usize && !str_starts_with(src_struct, "dyn ") {
                     r = self.coerce_to_trait_object(r, src_struct, target_trait)
                 }
+            } else if str_starts_with(raw_ty, "closure(") && self.is_expr_ptr(init_expr) && !self.is_expr_closure(init_expr) {
+                r = self.coerce_fn_to_closure(r, raw_ty)
             }
             let llvm_ty = self.get_var_type(vname)
             let init_is_ptr = self.is_expr_ptr(init_expr)
@@ -1419,9 +1421,13 @@ impl Codegen {
             let llvm_ty = self.get_var_type(name)
             self.fn_allocas.push_str("  %")
             self.fn_allocas.push_str(name)
-            self.fn_allocas.push_str(".addr = alloca ")
-            self.fn_allocas.push_str(llvm_ty)
-            self.fn_allocas.push_str(", align 8\n")
+            if !str_starts_with(self.target.as_ptr() as str, "wasm32") && self.is_var_captured_in_fn(name) {
+                self.fn_allocas.push_str(".addr = call ptr @malloc(i64 8)\n")
+            } else {
+                self.fn_allocas.push_str(".addr = alloca ")
+                self.fn_allocas.push_str(llvm_ty)
+                self.fn_allocas.push_str(", align 8\n")
+            }
         }
     }
 
@@ -1462,9 +1468,13 @@ impl Codegen {
         }
         self.fn_allocas.push_str("  %")
         self.fn_allocas.push_str(sname_s)
-        self.fn_allocas.push_str(".addr = alloca ")
-        self.fn_allocas.push_str(llvm_ty)
-        self.fn_allocas.push_str(", align 8\n")
+        if !str_starts_with(self.target.as_ptr() as str, "wasm32") && self.is_var_captured_in_fn(name) {
+            self.fn_allocas.push_str(".addr = call ptr @malloc(i64 8)\n")
+        } else {
+            self.fn_allocas.push_str(".addr = alloca ")
+            self.fn_allocas.push_str(llvm_ty)
+            self.fn_allocas.push_str(", align 8\n")
+        }
     }
 
     fn collect_allocas_expr(var self, expr_id: usize) {

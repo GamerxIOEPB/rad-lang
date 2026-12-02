@@ -457,7 +457,10 @@ impl Codegen {
         self.ir.push_str("for.body.")
         self.ir.push_str(int_to_str(lbl_body).as_ptr() as str)
         self.ir.push_str(":\n")
-        let raw_elem_ty = self.find_var_type_in_stmts(stmt_id, vname)
+        var raw_elem_ty = sp[stmt_id].type_name.as_ptr() as str
+        if str_len(raw_elem_ty) == 0usize {
+            raw_elem_ty = self.find_var_type_in_stmts(stmt_id, vname)
+        }
         let prev_scope_for_in = self.scope_var_names.len
         self.scope_var_names.push(String.from_str(vname))
         self.scope_var_types.push(String.from_str(raw_elem_ty))

@@ -1,0 +1,22 @@
+import alloc/vec
+
+struct Pair {
+    k: i64,
+    v: i64,
+}
+
+fn main() {
+    var sum_t = 0
+    for (a, b) in [(1, 10), (2, 20), (3, 30)] {
+        sum_t = sum_t + a + b
+    }
+    var pts: Vec<Pair> = Vec.new()
+    pts.push(Pair { k: 4, v: 5 })
+    pts.push(Pair { k: 6, v: 7 })
+    var sum_s = 0
+    for Pair { k, v: val } in pts {
+        sum_s = sum_s + k * val
+    }
+    pts.drop()
+    println("sum={sum_t},{sum_s}")
+}

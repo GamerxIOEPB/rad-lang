@@ -56,21 +56,21 @@ impl Option<T> {
         }
     }
 
-    pub fn map<U>(opt: Option<T>, f: fn(T) -> U) -> Option<U> {
+    pub fn map<U>(opt: Option<T>, f: closure(T) -> U) -> Option<U> {
         match opt {
             Option.Some(val) => { return Option.Some(f(val)); },
             Option.None => { return Option.None; },
         }
     }
 
-    pub fn and_then<U>(opt: Option<T>, f: fn(T) -> Option<U>) -> Option<U> {
+    pub fn and_then<U>(opt: Option<T>, f: closure(T) -> Option<U>) -> Option<U> {
         match opt {
             Option.Some(val) => { return f(val); },
             Option.None => { return Option.None; },
         }
     }
 
-    pub fn unwrap_or_else(opt: Option<T>, f: fn() -> T) -> T {
+    pub fn unwrap_or_else(opt: Option<T>, f: closure() -> T) -> T {
         match opt {
             Option.Some(val) => { return val; },
             Option.None => { return f(); },
@@ -80,7 +80,7 @@ impl Option<T> {
 
 
 impl<T> Option<T> {
-    pub fn filter(opt: Option<T>, pred: fn(T) -> bool) -> Option<T> {
+    pub fn filter(opt: Option<T>, pred: closure(T) -> bool) -> Option<T> {
         if opt.is_some() {
             let val = opt.unwrap()
             if pred(val) {

@@ -1,0 +1,4 @@
+[package]
+name = "rad-msgpack"
+version = "0.2.6"
+description = "Zero-dependency pure-Rad MessagePack binary codec & LEB128 varint helpers"

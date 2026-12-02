@@ -1,0 +1,67 @@
+// ==============================================================================
+// std/src/ringbuf.rad — Fixed-Capacity Circular Ring Buffer
+// ==============================================================================
+
+pub struct RingBuffer {
+    data: Vec<i64>,
+    cap: usize,
+    head: usize,
+    tail: usize,
+    count: usize,
+}
+
+impl RingBuffer {
+    pub fn new(capacity: usize) -> RingBuffer {
+        var cap = capacity
+        if cap == 0usize { cap = 1usize }
+        var d: Vec<i64> = Vec.new()
+        for _i in 0usize..cap { d.push(0i64) }
+        return RingBuffer { data: d, cap: cap, head: 0usize, tail: 0usize, count: 0usize }
+    }
+
+    pub fn len(self) -> usize { return self.count }
+    pub fn capacity(self) -> usize { return self.cap }
+    pub fn is_empty(self) -> bool { return self.count == 0usize }
+    pub fn is_full(self) -> bool { return self.count == self.cap }
+
+    pub fn push(var self, val: i64) -> bool {
+        if self.count == self.cap { return false }
+        self.data.ptr[self.tail] = val
+        self.tail = (self.tail + 1usize) % self.cap
+        self.count += 1usize
+        return true
+    }
+
+    pub fn push_overwrite(var self, val: i64) {
+        if self.count == self.cap {
+            self.head = (self.head + 1usize) % self.cap
+            self.count -= 1usize
+        }
+        self.data.ptr[self.tail] = val
+        self.tail = (self.tail + 1usize) % self.cap
+        self.count += 1usize
+    }
+
+    pub fn pop(var self) -> Option<i64> {
+        if self.count == 0usize { return Option::None }
+        let v = self.data.ptr[self.head]
+        self.head = (self.head + 1usize) % self.cap
+        self.count -= 1usize
+        return Option::Some(v)
+    }
+
+    pub fn peek(self) -> Option<i64> {
+        if self.count == 0usize { return Option::None }
+        return Option::Some(self.data.ptr[self.head])
+    }
+
+    pub fn clear(var self) {
+        self.head = 0usize
+        self.tail = 0usize
+        self.count = 0usize
+    }
+
+    pub fn drop(var self) {
+        self.data.drop()
+    }
+}

@@ -1,0 +1,36 @@
+import alloc/vec
+import core/option
+import core/result
+import core/iter
+
+fn make_adder(k: i64) -> closure(i64) -> i64 {
+    return |x| x + k
+}
+
+fn main() {
+    let add10 = make_adder(10)
+    let add25 = make_adder(25)
+    println("esc={add10(5)},{add25(7)}")
+
+    let scale = 2.5
+    let mul_scale = |v: f64| -> f64 { return v * scale }
+    println("flt={mul_scale(4.0)}")
+
+    let factor = 100
+    let nums = Vec.from([1, 2, 3, 4])
+    let mapped = nums.map(|x| x + factor)
+    let big = mapped.filter(|x| x > factor + 2)
+    let total = big.reduce(0, |acc, x| acc + x)
+    println("vec={big.len},{total}")
+    nums.drop()
+    mapped.drop()
+    big.drop()
+
+    let o: Option<i64> = Option.Some(7)
+    let om = o.map(|x| x + factor)
+    let r: Result<i64, str> = Result.Ok(9)
+    let rm = r.map(|x| x + factor)
+    var ri = range(1, 4)
+    let rf = ri.fold(0, |acc, x| acc + x + 10)
+    println("comb={om.unwrap()},{rm.unwrap()},{rf}")
+}

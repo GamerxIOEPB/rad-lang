@@ -38,6 +38,9 @@ struct Parser {
     enum_variant_arities: Vec<i64>,
     labeled_loop_ids: Vec<usize>,
     labeled_loop_names: Vec<String>,
+    pending_derive_debug: bool,
+    pending_derive_clone: bool,
+    pending_derive_eq: bool,
 }
 
 fn json_escape_str(s: str) -> String {

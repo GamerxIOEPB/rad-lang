@@ -782,6 +782,9 @@ fn main(argc: i32, argv: *raw *raw u8) -> i32 {
         enum_variant_arities: Vec.new(),
         labeled_loop_ids: Vec.new(),
         labeled_loop_names: Vec.new(),
+        pending_derive_debug: false,
+        pending_derive_clone: false,
+        pending_derive_eq: false,
     }
     parser.enum_names.push(String.from_str("Option"))
     parser.enum_names.push(String.from_str("Result"))
@@ -978,6 +981,9 @@ fn main(argc: i32, argv: *raw *raw u8) -> i32 {
         scope_var_types: Vec.new(),
         scope_var_ir_names: Vec.new(),
         debug_locs: Vec.new(),
+        fn_captured_vars: Vec.new(),
+        closure_adapter_names: Vec.new(),
+        closure_adapter_ir: String.new(),
     }
     codegen.parser.filename = main_src
     let ir = codegen.generate()

@@ -1,0 +1,245 @@
+// ==============================================================================
+// rad-msgpack — Zero-Dependency Pure-Rad MessagePack & Varint Binary Codec
+// ==============================================================================
+
+fn mp_str_len(s: str) -> usize {
+    if (s as usize) == 0usize { return 0usize }
+    let p = s as *raw u8
+    var i: usize = 0usize
+    while p[i] != 0u8 { i += 1usize }
+    return i
+}
+
+pub struct MsgPackWriter {
+    pub buf: Vec<u8>,
+}
+
+impl MsgPackWriter {
+    pub fn new() -> MsgPackWriter {
+        return MsgPackWriter { buf: Vec.new() }
+    }
+
+    pub fn write_nil(var self) { self.buf.push(0xc0u8) }
+
+    pub fn write_bool(var self, v: bool) {
+        if v { self.buf.push(0xc3u8) } else { self.buf.push(0xc2u8) }
+    }
+
+    pub fn write_int(var self, v: i64) {
+        if v >= 0i64 && v <= 127i64 {
+            self.buf.push(v as u8)
+        } else if v >= -32i64 && v < 0i64 {
+            self.buf.push((v & 0xffi64) as u8)
+        } else if v >= -128i64 && v <= 127i64 {
+            self.buf.push(0xd0u8)
+            self.buf.push((v & 0xffi64) as u8)
+        } else if v >= -32768i64 && v <= 32767i64 {
+            self.buf.push(0xd1u8)
+            self.buf.push(((v >> 8i64) & 0xffi64) as u8)
+            self.buf.push((v & 0xffi64) as u8)
+        } else if v >= -2147483648i64 && v <= 2147483647i64 {
+            self.buf.push(0xd2u8)
+            self.buf.push(((v >> 24i64) & 0xffi64) as u8)
+            self.buf.push(((v >> 16i64) & 0xffi64) as u8)
+            self.buf.push(((v >> 8i64) & 0xffi64) as u8)
+            self.buf.push((v & 0xffi64) as u8)
+        } else {
+            self.buf.push(0xd3u8)
+            var s = 56i64
+            while s >= 0i64 {
+                self.buf.push(((v >> s) & 0xffi64) as u8)
+                s -= 8i64
+            }
+        }
+    }
+
+    pub fn write_str(var self, s: str) {
+        let n = mp_str_len(s)
+        let p = s as *raw u8
+        if n <= 31usize {
+            self.buf.push((0xa0u8 | (n as u8)))
+        } else if n <= 255usize {
+            self.buf.push(0xd9u8)
+            self.buf.push(n as u8)
+        } else {
+            self.buf.push(0xdau8)
+            self.buf.push(((n >> 8usize) & 0xffusize) as u8)
+            self.buf.push((n & 0xffusize) as u8)
+        }
+        for i in 0usize..n { self.buf.push(p[i]) }
+    }
+
+    pub fn write_bin(var self, data: Vec<u8>) {
+        let n = data.len
+        if n <= 255usize {
+            self.buf.push(0xc4u8)
+            self.buf.push(n as u8)
+        } else {
+            self.buf.push(0xc5u8)
+            self.buf.push(((n >> 8usize) & 0xffusize) as u8)
+            self.buf.push((n & 0xffusize) as u8)
+        }
+        for i in 0usize..n { self.buf.push(data.ptr[i]) }
+    }
+
+    pub fn write_array_hdr(var self, len: usize) {
+        if len <= 15usize {
+            self.buf.push((0x90u8 | (len as u8)))
+        } else {
+            self.buf.push(0xdcu8)
+            self.buf.push(((len >> 8usize) & 0xffusize) as u8)
+            self.buf.push((len & 0xffusize) as u8)
+        }
+    }
+
+    pub fn write_map_hdr(var self, len: usize) {
+        if len <= 15usize {
+            self.buf.push((0x80u8 | (len as u8)))
+        } else {
+            self.buf.push(0xdeu8)
+            self.buf.push(((len >> 8usize) & 0xffusize) as u8)
+            self.buf.push((len & 0xffusize) as u8)
+        }
+    }
+
+    pub fn encode_uleb128(var self, val_in: u64) {
+        var v = val_in
+        while true {
+            var b = (v & 0x7fu64) as u8
+            v = v >> 7u64
+            if v != 0u64 { b = b | 0x80u8 }
+            self.buf.push(b)
+            if v == 0u64 { break }
+        }
+    }
+
+    pub fn to_bytes(self) -> Vec<u8> {
+        var out: Vec<u8> = Vec.new()
+        for i in 0usize..self.buf.len { out.push(self.buf.ptr[i]) }
+        return out
+    }
+
+    pub fn drop(var self) { self.buf.drop() }
+}
+
+pub struct MsgPackReader {
+    pub data: Vec<u8>,
+    pub pos: usize,
+}
+
+impl MsgPackReader {
+    pub fn new(data: Vec<u8>) -> MsgPackReader {
+        return MsgPackReader { data: data, pos: 0usize }
+    }
+
+    pub fn peek(self) -> u8 {
+        if self.pos >= self.data.len { return 0u8 }
+        return self.data.ptr[self.pos]
+    }
+
+    pub fn read_bool(var self) -> Option<bool> {
+        if self.pos >= self.data.len { return Option::None }
+        let b = self.data.ptr[self.pos]
+        if b == 0xc3u8 { self.pos += 1usize; return Option::Some(true) }
+        if b == 0xc2u8 { self.pos += 1usize; return Option::Some(false) }
+        return Option::None
+    }
+
+    pub fn read_int(var self) -> Option<i64> {
+        if self.pos >= self.data.len { return Option::None }
+        let b = self.data.ptr[self.pos]
+        if (b & 0x80u8) == 0u8 {
+            self.pos += 1usize
+            return Option::Some(b as i64)
+        }
+        if (b & 0xe0u8) == 0xe0u8 {
+            self.pos += 1usize
+            return Option::Some((b as i64) - 256i64)
+        }
+        if b == 0xd0u8 && self.pos + 2usize <= self.data.len {
+            let v = self.data.ptr[self.pos + 1usize] as i64
+            self.pos += 2usize
+            if v >= 128i64 { return Option::Some(v - 256i64) }
+            return Option::Some(v)
+        }
+        if b == 0xd1u8 && self.pos + 3usize <= self.data.len {
+            let v = ((self.data.ptr[self.pos + 1usize] as i64) << 8i64) | (self.data.ptr[self.pos + 2usize] as i64)
+            self.pos += 3usize
+            if v >= 32768i64 { return Option::Some(v - 65536i64) }
+            return Option::Some(v)
+        }
+        if b == 0xd2u8 && self.pos + 5usize <= self.data.len {
+            let v = ((self.data.ptr[self.pos + 1usize] as i64) << 24i64) |
+                    ((self.data.ptr[self.pos + 2usize] as i64) << 16i64) |
+                    ((self.data.ptr[self.pos + 3usize] as i64) << 8i64) |
+                    (self.data.ptr[self.pos + 4usize] as i64)
+            self.pos += 5usize
+            if v >= 2147483648i64 { return Option::Some(v - 4294967296i64) }
+            return Option::Some(v)
+        }
+        if b == 0xd3u8 && self.pos + 9usize <= self.data.len {
+            var v: i64 = 0i64
+            for k in 0usize..8usize {
+                v = (v << 8i64) | (self.data.ptr[self.pos + 1usize + k] as i64)
+            }
+            self.pos += 9usize
+            return Option::Some(v)
+        }
+        return Option::None
+    }
+
+    pub fn read_str(var self) -> Option<String> {
+        if self.pos >= self.data.len { return Option::None }
+        let b = self.data.ptr[self.pos]
+        var slen: usize = 0usize
+        if (b & 0xe0u8) == 0xa0u8 {
+            slen = (b & 0x1fu8) as usize
+            self.pos += 1usize
+        } else if b == 0xd9u8 && self.pos + 2usize <= self.data.len {
+            slen = self.data.ptr[self.pos + 1usize] as usize
+            self.pos += 2usize
+        } else if b == 0xdau8 && self.pos + 3usize <= self.data.len {
+            slen = ((self.data.ptr[self.pos + 1usize] as usize) << 8usize) | (self.data.ptr[self.pos + 2usize] as usize)
+            self.pos += 3usize
+        } else {
+            return Option::None
+        }
+        if self.pos + slen > self.data.len { return Option::None }
+        var out = String.new()
+        for _i in 0usize..slen {
+            out.push_byte(self.data.ptr[self.pos])
+            self.pos += 1usize
+        }
+        return Option::Some(out)
+    }
+
+    pub fn read_array_len(var self) -> Option<usize> {
+        if self.pos >= self.data.len { return Option::None }
+        let b = self.data.ptr[self.pos]
+        if (b & 0xf0u8) == 0x90u8 {
+            self.pos += 1usize
+            return Option::Some((b & 0x0fu8) as usize)
+        }
+        if b == 0xdcu8 && self.pos + 3usize <= self.data.len {
+            let n = ((self.data.ptr[self.pos + 1usize] as usize) << 8usize) | (self.data.ptr[self.pos + 2usize] as usize)
+            self.pos += 3usize
+            return Option::Some(n)
+        }
+        return Option::None
+    }
+
+    pub fn read_map_len(var self) -> Option<usize> {
+        if self.pos >= self.data.len { return Option::None }
+        let b = self.data.ptr[self.pos]
+        if (b & 0xf0u8) == 0x80u8 {
+            self.pos += 1usize
+            return Option::Some((b & 0x0fu8) as usize)
+        }
+        if b == 0xdeu8 && self.pos + 3usize <= self.data.len {
+            let n = ((self.data.ptr[self.pos + 1usize] as usize) << 8usize) | (self.data.ptr[self.pos + 2usize] as usize)
+            self.pos += 3usize
+            return Option::Some(n)
+        }
+        return Option::None
+    }
+}

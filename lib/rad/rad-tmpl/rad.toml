@@ -1,0 +1,4 @@
+[package]
+name = "rad-tmpl"
+version = "0.2.6"
+description = "Zero-dependency pure-Rad text & HTML template engine"

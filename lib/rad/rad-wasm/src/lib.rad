@@ -32,6 +32,8 @@ pub struct WasmModule {
     pub data_segs: Vec<WasmDataSeg>,
     pub init_pages: usize,
     pub import_func_count: usize,
+    pub import_names: Vec<String>,
+    pub import_type_idxs: Vec<usize>,
     pub init_mem: Vec<u8>,
     pub valid: bool,
 }
@@ -108,6 +110,8 @@ impl WasmModule {
         var data_segs: Vec<WasmDataSeg> = Vec.new()
         var init_pages: usize = 1usize
         var import_func_count: usize = 0usize
+        var import_names: Vec<String> = Vec.new()
+        var import_type_idxs: Vec<usize> = Vec.new()
         let init_mem: Vec<u8> = Vec.new()
 
         var pos: usize = 8usize
@@ -137,12 +141,19 @@ impl WasmModule {
                     let ml = wasm_read_uleb(bytes, cur)
                     cur = ml.next + (ml.val as usize)
                     let nl = wasm_read_uleb(bytes, cur)
-                    cur = nl.next + (nl.val as usize)
+                    cur = nl.next
+                    var imp_n = String.new()
+                    for _ni in 0usize..(nl.val as usize) {
+                        imp_n.push_byte(bytes.ptr[cur])
+                        cur += 1usize
+                    }
                     let kind = bytes.ptr[cur]
                     cur += 1usize
                     if kind == 0u8 {
                         import_func_count += 1usize
                         let ti = wasm_read_uleb(bytes, cur); cur = ti.next
+                        import_names.push(imp_n)
+                        import_type_idxs.push(ti.val as usize)
                     } else if kind == 1u8 {
                         cur += 1usize
                         let fl = bytes.ptr[cur]; cur += 1usize
@@ -271,6 +282,8 @@ impl WasmModule {
             data_segs: data_segs,
             init_pages: init_pages,
             import_func_count: import_func_count,
+            import_names: import_names,
+            import_type_idxs: import_type_idxs,
             init_mem: init_mem,
             valid: true,
         })
@@ -281,6 +294,10 @@ pub struct WasmVm {
     pub module: WasmModule,
     pub memory: Vec<u8>,
     pub globals: Vec<i64>,
+    pub stdout_buf: String,
+    pub exit_code: i32,
+    pub has_exited: bool,
+    pub wasi_args: Vec<String>,
 }
 
 impl WasmVm {
@@ -306,7 +323,115 @@ impl WasmVm {
         for gi in 0usize..mod_val.globals.len {
             vglob.push(mod_val.globals.ptr[gi])
         }
-        return WasmVm { module: mod_val, memory: vmem, globals: vglob }
+        return WasmVm {
+            module: mod_val,
+            memory: vmem,
+            globals: vglob,
+            stdout_buf: String.new(),
+            exit_code: 0i32,
+            has_exited: false,
+            wasi_args: Vec.new(),
+        }
+    }
+
+    pub fn set_args(var self, args: Vec<String>) {
+        self.wasi_args = args
+    }
+
+    pub fn get_stdout(self) -> String {
+        return String.from_str(self.stdout_buf.as_ptr() as str)
+    }
+
+    fn read_u32_mem(self, addr: usize) -> usize {
+        if addr + 4usize > self.memory.len { return 0usize }
+        let v = (self.memory.ptr[addr] as usize) |
+                ((self.memory.ptr[addr + 1usize] as usize) << 8usize) |
+                ((self.memory.ptr[addr + 2usize] as usize) << 16usize) |
+                ((self.memory.ptr[addr + 3usize] as usize) << 24usize)
+        return v
+    }
+
+    fn write_u32_mem(var self, addr: usize, val: usize) {
+        if addr + 4usize > self.memory.len { return }
+        self.memory.ptr[addr] = (val & 255usize) as u8
+        self.memory.ptr[addr + 1usize] = ((val >> 8usize) & 255usize) as u8
+        self.memory.ptr[addr + 2usize] = ((val >> 16usize) & 255usize) as u8
+        self.memory.ptr[addr + 3usize] = ((val >> 24usize) & 255usize) as u8
+    }
+
+    fn call_wasi_import(var self, imp_idx: usize, args: Vec<i64>) -> i64 {
+        if imp_idx >= self.module.import_names.len { return 0i64 }
+        let fname = self.module.import_names.ptr[imp_idx].as_ptr() as str
+        if wasm_str_eq(fname, "fd_write") {
+            let fd = if args.len > 0usize { args.ptr[0] } else { 0i64 }
+            let iovs = if args.len > 1usize { args.ptr[1] as usize } else { 0usize }
+            let iovs_len = if args.len > 2usize { args.ptr[2] as usize } else { 0usize }
+            let nwritten_ptr = if args.len > 3usize { args.ptr[3] as usize } else { 0usize }
+            var total_written: usize = 0usize
+            for i in 0usize..iovs_len {
+                let ptr_i = self.read_u32_mem(iovs + i * 8usize)
+                let len_i = self.read_u32_mem(iovs + i * 8usize + 4usize)
+                for b in 0usize..len_i {
+                    if ptr_i + b < self.memory.len {
+                        let ch = self.memory.ptr[ptr_i + b]
+                        if fd == 1i64 || fd == 2i64 {
+                            self.stdout_buf.push_byte(ch)
+                        }
+                        total_written += 1usize
+                    }
+                }
+            }
+            self.write_u32_mem(nwritten_ptr, total_written)
+            return 0i64
+        }
+        if wasm_str_eq(fname, "args_sizes_get") {
+            let argc_ptr = if args.len > 0usize { args.ptr[0] as usize } else { 0usize }
+            let argv_buf_sz_ptr = if args.len > 1usize { args.ptr[1] as usize } else { 0usize }
+            self.write_u32_mem(argc_ptr, self.wasi_args.len)
+            var buf_sz: usize = 0usize
+            for i in 0usize..self.wasi_args.len {
+                buf_sz += self.wasi_args.ptr[i].len() + 1usize
+            }
+            self.write_u32_mem(argv_buf_sz_ptr, buf_sz)
+            return 0i64
+        }
+        if wasm_str_eq(fname, "args_get") {
+            let argv_ptr = if args.len > 0usize { args.ptr[0] as usize } else { 0usize }
+            var buf_ptr = if args.len > 1usize { args.ptr[1] as usize } else { 0usize }
+            for i in 0usize..self.wasi_args.len {
+                self.write_u32_mem(argv_ptr + i * 4usize, buf_ptr)
+                let s = self.wasi_args.ptr[i].as_ptr() as *raw u8
+                let slen = self.wasi_args.ptr[i].len()
+                for b in 0usize..slen {
+                    if buf_ptr < self.memory.len {
+                        self.memory.ptr[buf_ptr] = s[b]
+                        buf_ptr += 1usize
+                    }
+                }
+                if buf_ptr < self.memory.len {
+                    self.memory.ptr[buf_ptr] = 0u8
+                    buf_ptr += 1usize
+                }
+            }
+            return 0i64
+        }
+        if wasm_str_eq(fname, "clock_time_get") {
+            let out_ptr = if args.len > 2usize { args.ptr[2] as usize } else { 0usize }
+            self.write_u32_mem(out_ptr, 1700000000usize)
+            self.write_u32_mem(out_ptr + 4usize, 0usize)
+            return 0i64
+        }
+        if wasm_str_eq(fname, "fd_read") {
+            let nread_ptr = if args.len > 3usize { args.ptr[3] as usize } else { 0usize }
+            self.write_u32_mem(nread_ptr, 0usize)
+            return 0i64
+        }
+        if wasm_str_eq(fname, "proc_exit") {
+            self.exit_code = if args.len > 0usize { args.ptr[0] as i32 } else { 0i32 }
+            self.has_exited = true
+            return 0i64
+        }
+        return 0i64
     }
 
     pub fn call(var self, name: str, args: Vec<i64>) -> Option<i64> {
@@ -442,9 +567,24 @@ impl WasmVm {
                 pc = cf.next
                 let callee_idx = cf.val as usize
                 var pcnt: usize = 0usize
-                if callee_idx < self.module.funcs.len {
-                    let ti = self.module.funcs.ptr[callee_idx].type_idx
-                    if ti < self.module.types.len { pcnt = self.module.types.ptr[ti].param_count }
+                var has_res = true
+                if callee_idx < self.module.import_func_count {
+                    if callee_idx < self.module.import_type_idxs.len {
+                        let ti = self.module.import_type_idxs.ptr[callee_idx]
+                        if ti < self.module.types.len {
+                            pcnt = self.module.types.ptr[ti].param_count
+                            has_res = self.module.types.ptr[ti].result_count > 0usize
+                        }
+                    }
+                } else {
+                    let b_idx = callee_idx - self.module.import_func_count
+                    if b_idx < self.module.funcs.len {
+                        let ti = self.module.funcs.ptr[b_idx].type_idx
+                        if ti < self.module.types.len {
+                            pcnt = self.module.types.ptr[ti].param_count
+                            has_res = self.module.types.ptr[ti].result_count > 0usize
+                        }
+                    }
                 }
                 var cargs: Vec<i64> = Vec.new()
                 for _k in 0usize..pcnt { cargs.push(0i64) }
@@ -453,8 +593,14 @@ impl WasmVm {
                     ai -= 1usize
                     cargs.ptr[ai] = stack.pop() ?? 0i64
                 }
-                let rv = self.exec_func(callee_idx, cargs, depth + 1usize)
-                stack.push(rv)
+                var rv: i64 = 0i64
+                if callee_idx < self.module.import_func_count {
+                    rv = self.call_wasi_import(callee_idx, cargs)
+                    if self.has_exited { break }
+                } else {
+                    rv = self.exec_func(callee_idx - self.module.import_func_count, cargs, depth + 1usize)
+                }
+                if has_res { stack.push(rv) }
             } else if op == 0x1au8 { // drop
                 let _d = stack.pop()
             } else if op == 0x20u8 { // local.get
@@ -486,6 +632,15 @@ impl WasmVm {
                 let addr = ((stack.pop() ?? 0i64) + (off.val as i64)) as usize
                 let v = (self.memory.ptr[addr] as i64) | ((self.memory.ptr[addr + 1usize] as i64) << 8i64) | ((self.memory.ptr[addr + 2usize] as i64) << 16i64) | ((self.memory.ptr[addr + 3usize] as i64) << 24i64)
                 stack.push(v)
+            } else if op == 0x2du8 { // i32.load8_u
+                let _al = wasm_read_uleb(code, pc); let off = wasm_read_uleb(code, _al.next); pc = off.next
+                let addr = ((stack.pop() ?? 0i64) + (off.val as i64)) as usize
+                if addr < self.memory.len { stack.push(self.memory.ptr[addr] as i64) } else { stack.push(0i64) }
+            } else if op == 0x3au8 { // i32.store8
+                let _al = wasm_read_uleb(code, pc); let off = wasm_read_uleb(code, _al.next); pc = off.next
+                let v = stack.pop() ?? 0i64
+                let addr = ((stack.pop() ?? 0i64) + (off.val as i64)) as usize
+                if addr < self.memory.len { self.memory.ptr[addr] = (v & 255i64) as u8 }
             } else if op == 0x36u8 { // i32.store
                 let _al = wasm_read_uleb(code, pc); let off = wasm_read_uleb(code, _al.next); pc = off.next
                 let v = stack.pop() ?? 0i64

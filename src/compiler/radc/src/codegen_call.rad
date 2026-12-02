@@ -575,6 +575,17 @@ impl Codegen {
                     r = self.coerce_to_trait_object(r, a_struct, target_trait)
                 }
             }
+            var eff_raw_pty = raw_pty
+            if str_len(eff_raw_pty) == 0usize && i == 1usize {
+                if str_eq(callee_name, "for_each") || str_eq(callee_name, "Vec__for_each") {
+                    eff_raw_pty = "closure(i64)"
+                } else if str_eq(callee_name, "map") || str_eq(callee_name, "Vec__map") || str_eq(callee_name, "filter") || str_eq(callee_name, "Vec__filter") {
+                    eff_raw_pty = "closure(i64) -> i64"
+                }
+            }
+            if str_starts_with(eff_raw_pty, "closure(") && self.is_expr_ptr(a_expr) && !self.is_expr_closure(a_expr) {
+                r = self.coerce_fn_to_closure(r, eff_raw_pty)
+            }
             var pty: str = "i64"
             if !is_indirect {
                 pty = self.get_func_param_type(callee_name, i)

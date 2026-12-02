@@ -130,7 +130,7 @@ impl<T> Vec<T> {
         }
     }
 
-    pub fn map<U>(self, f: fn(T) -> U) -> Vec<U> {
+    pub fn map<U>(self, f: closure(T) -> U) -> Vec<U> {
         var res = Vec.new()
         var i = 0usize
         while i < self.len {
@@ -140,7 +140,7 @@ impl<T> Vec<T> {
         return res
     }
 
-    pub fn filter(self, f: fn(T) -> bool) -> Vec<T> {
+    pub fn filter(self, f: closure(T) -> bool) -> Vec<T> {
         var res = Vec.new()
         var i = 0usize
         while i < self.len {
@@ -251,7 +251,7 @@ impl<T> Vec<T> {
         return out
     }
 
-    pub fn reduce<U>(self, init: U, f: fn(U, T) -> U) -> U {
+    pub fn reduce<U>(self, init: U, f: closure(U, T) -> U) -> U {
         var acc = init
         var i = 0usize
         while i < self.len {
@@ -261,7 +261,7 @@ impl<T> Vec<T> {
         return acc
     }
 
-    pub fn any(self, pred: fn(T) -> bool) -> bool {
+    pub fn any(self, pred: closure(T) -> bool) -> bool {
         var i = 0usize
         while i < self.len {
             if pred(self.ptr[i]) {
@@ -272,7 +272,7 @@ impl<T> Vec<T> {
         return false
     }
 
-    pub fn all(self, pred: fn(T) -> bool) -> bool {
+    pub fn all(self, pred: closure(T) -> bool) -> bool {
         var i = 0usize
         while i < self.len {
             if !pred(self.ptr[i]) {
@@ -283,7 +283,7 @@ impl<T> Vec<T> {
         return true
     }
 
-    pub fn find(self, pred: fn(T) -> bool) -> Option<T> {
+    pub fn find(self, pred: closure(T) -> bool) -> Option<T> {
         var i = 0usize
         while i < self.len {
             let item = self.ptr[i]
@@ -295,7 +295,7 @@ impl<T> Vec<T> {
         return Option.None
     }
 
-    pub fn count_where(self, pred: fn(T) -> bool) -> usize {
+    pub fn count_where(self, pred: closure(T) -> bool) -> usize {
         var c = 0usize
         var i = 0usize
         while i < self.len {
@@ -307,7 +307,7 @@ impl<T> Vec<T> {
         return c
     }
 
-    pub fn flat_map<U>(self, f: fn(T) -> Vec<U>) -> Vec<U> {
+    pub fn flat_map<U>(self, f: closure(T) -> Vec<U>) -> Vec<U> {
         var out = Vec.new()
         var i = 0usize
         while i < self.len {
@@ -323,7 +323,7 @@ impl<T> Vec<T> {
         return out
     }
 
-    pub fn sort_by(var self, cmp: fn(T, T) -> i64) {
+    pub fn sort_by(var self, cmp: closure(T, T) -> i64) {
         if self.len <= 1usize { return }
         var gap = self.len / 2usize
         while gap > 0usize {

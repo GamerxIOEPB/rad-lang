@@ -1,0 +1,4 @@
+[package]
+name = "rad-cron"
+version = "0.2.6"
+description = "Zero-dependency pure-Rad 5-field POSIX cron parser & UTC next-fire solver"

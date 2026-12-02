@@ -1,0 +1,40 @@
+import "../src/lib.rad";
+
+fn contains_substr(hay: str, needle: str) -> bool {
+    let hp = hay as *raw u8
+    let np = needle as *raw u8
+    var hl: usize = 0usize
+    while hp[hl] != 0u8 { hl += 1usize }
+    var nl: usize = 0usize
+    while np[nl] != 0u8 { nl += 1usize }
+    if nl == 0usize { return true }
+    if nl > hl { return false }
+    var i: usize = 0usize
+    while i + nl <= hl {
+        var ok = true
+        for j in 0usize..nl {
+            if hp[i + j] != np[j] { ok = false; break }
+        }
+        if ok { return true }
+        i += 1usize
+    }
+    return false
+}
+
+fn main() -> i32 {
+    let md = "# Title\n\nHello **Rad** with `code` and [docs](https://rad.dev)\n\n- one\n- two\n\n```\nlet x = 1\n```\n"
+    let html = render_html(md)
+    let hs = html.as_ptr() as str
+    if !contains_substr(hs, "<h1>Title</h1>") { return 1 }
+    if !contains_substr(hs, "<strong>Rad</strong>") { return 2 }
+    if !contains_substr(hs, "<code>code</code>") { return 3 }
+    if !contains_substr(hs, "<a href=\"https://rad.dev\">docs</a>") { return 4 }
+    if !contains_substr(hs, "<ul>\n<li>one</li>\n<li>two</li>\n</ul>") { return 5 }
+    if !contains_substr(hs, "<pre><code>let x = 1\n</code></pre>") { return 6 }
+
+    let ansi = render_ansi("# Heading\nBody\n")
+    if !contains_substr(ansi.as_ptr() as str, "\x1b[1;36mHeading\x1b[0m") { return 7 }
+
+    println("rad-markdown tests PASSED")
+    return 0
+}

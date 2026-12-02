@@ -1,0 +1,4 @@
+[package]
+name = "rad-crdt"
+version = "0.2.6"
+description = "Zero-dependency pure-Rad state-based CRDTs (GCounter, PNCounter, LWWRegister, ORSet)"

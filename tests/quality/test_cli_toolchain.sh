@@ -136,7 +136,7 @@ EOF
 "$RAD_BIN" bench --baseline base | grep -q "Baseline comparison vs 'base'"
 echo "PASS: rad bench --json, --save-baseline, and --baseline work"
 
-echo "=== [8/9] Testing --target=wasm32-unknown-unknown module compilation ==="
+echo "=== [8/9] Testing --target=wasm32-unknown-unknown & wasm32-wasi module compilation ==="
 cat > "$TMP_WORK/wasm_mod.rad" <<'EOF'
 #[export]
 pub fn wasm_add(a: i32, b: i32) -> i32 {
@@ -145,9 +145,16 @@ pub fn wasm_add(a: i32, b: i32) -> i32 {
 EOF
 "$RADC_BIN" --target=wasm32-unknown-unknown "$TMP_WORK/wasm_mod.rad" -o "$TMP_WORK/wasm_mod.wasm"
 python3 -c "import sys; d=open('$TMP_WORK/wasm_mod.wasm','rb').read(4); assert d==b'\x00asm', d"
-echo "PASS: wasm32-unknown-unknown standalone module compiled cleanly"
+"$RADC_BIN" --target=wasm32-wasi "$TMP_WORK/wasm_mod.rad" -o "$TMP_WORK/wasm_wasi.wasm"
+python3 -c "import sys; d=open('$TMP_WORK/wasm_wasi.wasm','rb').read(4); assert d==b'\x00asm', d"
+echo "PASS: wasm32-unknown-unknown and wasm32-wasi modules compiled cleanly"
 
-echo "=== [9/9] Checking rad --version and rad --help ==="
-"$RAD_BIN" --version | grep -q "rad "
-"$RAD_BIN" --help | grep -q "verify"
+echo "=== [9/9] Checking rad --version, incremental cache, watch, jit, dap, and --help ==="
+(cd "$TMP_WORK/cli_smoke_pkg" && "$RAD_BIN" build >/dev/null && CACHE_OUT="$("$RAD_BIN" build)" && echo "$CACHE_OUT" | grep -q "Up-to-date (cached build)")
+(cd "$TMP_WORK/cli_smoke_pkg" && WATCH_OUT="$("$RAD_BIN" watch build --once)" && echo "$WATCH_OUT" | grep -q "\[rad watch\]")
+(cd "$TMP_WORK/cli_smoke_pkg" && JIT_OUT="$("$RAD_BIN" run --jit)" && echo "$JIT_OUT" | grep -q "jit")
+VER_OUT="$("$RAD_BIN" --version)"
+echo "$VER_OUT" | grep -q "rad 0.2.6"
+HELP_OUT="$("$RAD_BIN" --help)"
+echo "$HELP_OUT" | grep -q "verify"
 echo "PASS: all CLI toolchain checks passed"

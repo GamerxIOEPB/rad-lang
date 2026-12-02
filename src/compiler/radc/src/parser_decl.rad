@@ -482,6 +482,511 @@ impl Parser {
             field_names: f_names,
             field_types: f_types,
         })
+        let do_dbg = self.pending_derive_debug
+        let do_cln = self.pending_derive_clone
+        let do_eq = self.pending_derive_eq
+        self.pending_derive_debug = false
+        self.pending_derive_clone = false
+        self.pending_derive_eq = false
+        if do_dbg || do_cln || do_eq {
+            self.synthesize_struct_derives(s_name.as_ptr() as str, f_names, f_types, self.cur_tok_line(), do_dbg, do_cln, do_eq)
+        }
+    }
+
+    fn synthesize_struct_derives(var self, s_name: str, f_names: Vec<String>, f_types: Vec<String>, d_line: i64, d_debug: bool, d_clone: bool, d_eq: bool) {
+        if d_debug {
+            var fmt_s = String.from_str(s_name)
+            var d_args = Vec.new()
+            if f_names.len == 0usize {
+                fmt_s.push_str(" {}")
+            } else {
+                fmt_s.push_str(" { ")
+                var fi = 0usize
+                while fi < f_names.len {
+                    if fi > 0usize { fmt_s.push_str(", ") }
+                    let fname_s = f_names.ptr[fi].as_ptr() as str
+                    let ftype_s = f_types.ptr[fi].as_ptr() as str
+                    fmt_s.push_str(fname_s)
+                    if str_eq(ftype_s, "str") || str_eq(ftype_s, "String") {
+                        fmt_s.push_str(": \"{}\"")
+                    } else {
+                        fmt_s.push_str(": {}")
+                    }
+                    let self_e = self.add_expr(Expr {
+                        kind: EXPR_IDENT,
+                        op: 0,
+                        int_val: 0i64,
+                        str_val: String.from_str("self"),
+                        target_type: String.new(),
+                        left: 0usize,
+                        right: 0usize,
+                        args: Vec.new(),
+                        field_name: String.new(),
+                        expr_line: d_line,
+                        expr_col: 1i64,
+                    })
+                    let fa = self.add_expr(Expr {
+                        kind: EXPR_FIELD_ACCESS,
+                        op: 0,
+                        int_val: 0i64,
+                        str_val: String.new(),
+                        target_type: String.new(),
+                        left: self_e,
+                        right: 0usize,
+                        args: Vec.new(),
+                        field_name: String.from_str(fname_s),
+                        expr_line: d_line,
+                        expr_col: 1i64,
+                    })
+                    d_args.push(fa)
+                    fi = fi + 1usize
+                }
+                fmt_s.push_str(" }")
+            }
+            fmt_s.push_byte(0u8)
+            let fstr_e = self.add_expr(Expr {
+                kind: EXPR_FSTRING,
+                op: 0,
+                int_val: 0i64,
+                str_val: fmt_s,
+                target_type: String.from_str("String"),
+                left: 0usize,
+                right: 0usize,
+                args: d_args,
+                field_name: String.new(),
+                expr_line: d_line,
+                expr_col: 1i64,
+            })
+            let ret_st = self.add_stmt(Stmt {
+                kind: STMT_RETURN,
+                name: String.new(),
+                type_name: String.new(),
+                expr_id: fstr_e,
+                index_expr: 0usize,
+                then_stmts: Vec.new(),
+                else_stmts: Vec.new(),
+                body_stmts: Vec.new(),
+                stmt_line: d_line,
+                stmt_col: 1i64,
+            })
+            var mname = String.from_str(s_name)
+            mname.push_str("__debug")
+            mname.push_byte(0u8)
+            var pnames = Vec.new()
+            pnames.push(String.from_str("self"))
+            var ptypes = Vec.new()
+            ptypes.push(String.from_str(s_name))
+            var body = Vec.new()
+            body.push(ret_st)
+            self.functions.push(FunctionDef {
+                fn_name: mname,
+                param_names: pnames,
+                param_types: ptypes,
+                ret_type: String.from_str("String"),
+                body: body,
+                is_test: false,
+                is_async: false,
+                has_body: true,
+                source_id: self.current_source_id,
+                default_exprs: Vec.new(),
+                fn_line: d_line,
+            })
+        }
+
+        if d_clone {
+            var c_args = Vec.new()
+            var enc = String.new()
+            enc.push_byte(64u8)
+            var fi = 0usize
+            while fi < f_names.len {
+                let fname_s = f_names.ptr[fi].as_ptr() as str
+                let ftype_s = f_types.ptr[fi].as_ptr() as str
+                if fi > 0usize { enc.push_byte(124u8) }
+                enc.push_str(fname_s)
+                let self_e = self.add_expr(Expr {
+                    kind: EXPR_IDENT,
+                    op: 0,
+                    int_val: 0i64,
+                    str_val: String.from_str("self"),
+                    target_type: String.new(),
+                    left: 0usize,
+                    right: 0usize,
+                    args: Vec.new(),
+                    field_name: String.new(),
+                    expr_line: d_line,
+                    expr_col: 1i64,
+                })
+                var fa = self.add_expr(Expr {
+                    kind: EXPR_FIELD_ACCESS,
+                    op: 0,
+                    int_val: 0i64,
+                    str_val: String.new(),
+                    target_type: String.new(),
+                    left: self_e,
+                    right: 0usize,
+                    args: Vec.new(),
+                    field_name: String.from_str(fname_s),
+                    expr_line: d_line,
+                    expr_col: 1i64,
+                })
+                if str_eq(ftype_s, "String") {
+                    let ap = self.add_expr(Expr {
+                        kind: EXPR_METHOD_CALL,
+                        op: 0,
+                        int_val: 0i64,
+                        str_val: String.from_str("as_ptr"),
+                        target_type: String.from_str("ptr"),
+                        left: fa,
+                        right: 0usize,
+                        args: Vec.new(),
+                        field_name: String.new(),
+                        expr_line: d_line,
+                        expr_col: 1i64,
+                    })
+                    let fs_fn = self.add_expr(Expr {
+                        kind: EXPR_IDENT,
+                        op: 0,
+                        int_val: 0i64,
+                        str_val: String.from_str("String"),
+                        target_type: String.new(),
+                        left: 0usize,
+                        right: 0usize,
+                        args: Vec.new(),
+                        field_name: String.new(),
+                        expr_line: d_line,
+                        expr_col: 1i64,
+                    })
+                    var fs_args = Vec.new()
+                    fs_args.push(ap)
+                    fa = self.add_expr(Expr {
+                        kind: EXPR_METHOD_CALL,
+                        op: 0,
+                        int_val: 0i64,
+                        str_val: String.from_str("from_str"),
+                        target_type: String.from_str("String"),
+                        left: fs_fn,
+                        right: 0usize,
+                        args: fs_args,
+                        field_name: String.new(),
+                        expr_line: d_line,
+                        expr_col: 1i64,
+                    })
+                }
+                c_args.push(fa)
+                fi = fi + 1usize
+            }
+            enc.push_byte(0u8)
+            let callee_s = self.add_expr(Expr {
+                kind: EXPR_IDENT,
+                op: 0,
+                int_val: 0i64,
+                str_val: String.from_str(s_name),
+                target_type: String.new(),
+                left: 0usize,
+                right: 0usize,
+                args: Vec.new(),
+                field_name: String.new(),
+                expr_line: d_line,
+                expr_col: 1i64,
+            })
+            let lit_e = self.add_expr(Expr {
+                kind: EXPR_CALL,
+                op: 0,
+                int_val: 0i64,
+                str_val: String.new(),
+                target_type: String.from_str(s_name),
+                left: callee_s,
+                right: 0usize,
+                args: c_args,
+                field_name: enc,
+                expr_line: d_line,
+                expr_col: 1i64,
+            })
+            let ret_st = self.add_stmt(Stmt {
+                kind: STMT_RETURN,
+                name: String.new(),
+                type_name: String.new(),
+                expr_id: lit_e,
+                index_expr: 0usize,
+                then_stmts: Vec.new(),
+                else_stmts: Vec.new(),
+                body_stmts: Vec.new(),
+                stmt_line: d_line,
+                stmt_col: 1i64,
+            })
+            var mname = String.from_str(s_name)
+            mname.push_str("__clone")
+            mname.push_byte(0u8)
+            var pnames = Vec.new()
+            pnames.push(String.from_str("self"))
+            var ptypes = Vec.new()
+            ptypes.push(String.from_str(s_name))
+            var body = Vec.new()
+            body.push(ret_st)
+            self.functions.push(FunctionDef {
+                fn_name: mname,
+                param_names: pnames,
+                param_types: ptypes,
+                ret_type: String.from_str(s_name),
+                body: body,
+                is_test: false,
+                is_async: false,
+                has_body: true,
+                source_id: self.current_source_id,
+                default_exprs: Vec.new(),
+                fn_line: d_line,
+            })
+        }
+
+        if d_eq {
+            var body = Vec.new()
+            var fi = 0usize
+            while fi < f_names.len {
+                let fname_s = f_names.ptr[fi].as_ptr() as str
+                let ftype_s = f_types.ptr[fi].as_ptr() as str
+                let s_id = self.add_expr(Expr {
+                    kind: EXPR_IDENT,
+                    op: 0,
+                    int_val: 0i64,
+                    str_val: String.from_str("self"),
+                    target_type: String.new(),
+                    left: 0usize,
+                    right: 0usize,
+                    args: Vec.new(),
+                    field_name: String.new(),
+                    expr_line: d_line,
+                    expr_col: 1i64,
+                })
+                let o_id = self.add_expr(Expr {
+                    kind: EXPR_IDENT,
+                    op: 0,
+                    int_val: 0i64,
+                    str_val: String.from_str("other"),
+                    target_type: String.new(),
+                    left: 0usize,
+                    right: 0usize,
+                    args: Vec.new(),
+                    field_name: String.new(),
+                    expr_line: d_line,
+                    expr_col: 1i64,
+                })
+                var lhs = self.add_expr(Expr {
+                    kind: EXPR_FIELD_ACCESS,
+                    op: 0,
+                    int_val: 0i64,
+                    str_val: String.new(),
+                    target_type: String.new(),
+                    left: s_id,
+                    right: 0usize,
+                    args: Vec.new(),
+                    field_name: String.from_str(fname_s),
+                    expr_line: d_line,
+                    expr_col: 1i64,
+                })
+                var rhs = self.add_expr(Expr {
+                    kind: EXPR_FIELD_ACCESS,
+                    op: 0,
+                    int_val: 0i64,
+                    str_val: String.new(),
+                    target_type: String.new(),
+                    left: o_id,
+                    right: 0usize,
+                    args: Vec.new(),
+                    field_name: String.from_str(fname_s),
+                    expr_line: d_line,
+                    expr_col: 1i64,
+                })
+                var neq_e = 0usize
+                if str_eq(ftype_s, "String") || str_eq(ftype_s, "str") {
+                    if str_eq(ftype_s, "String") {
+                        lhs = self.add_expr(Expr {
+                            kind: EXPR_METHOD_CALL,
+                            op: 0,
+                            int_val: 0i64,
+                            str_val: String.from_str("as_ptr"),
+                            target_type: String.from_str("ptr"),
+                            left: lhs,
+                            right: 0usize,
+                            args: Vec.new(),
+                            field_name: String.new(),
+                            expr_line: d_line,
+                            expr_col: 1i64,
+                        })
+                        rhs = self.add_expr(Expr {
+                            kind: EXPR_METHOD_CALL,
+                            op: 0,
+                            int_val: 0i64,
+                            str_val: String.from_str("as_ptr"),
+                            target_type: String.from_str("ptr"),
+                            left: rhs,
+                            right: 0usize,
+                            args: Vec.new(),
+                            field_name: String.new(),
+                            expr_line: d_line,
+                            expr_col: 1i64,
+                        })
+                    }
+                    let eq_fn = self.add_expr(Expr {
+                        kind: EXPR_IDENT,
+                        op: 0,
+                        int_val: 0i64,
+                        str_val: String.from_str("__rad_str_eq"),
+                        target_type: String.new(),
+                        left: 0usize,
+                        right: 0usize,
+                        args: Vec.new(),
+                        field_name: String.new(),
+                        expr_line: d_line,
+                        expr_col: 1i64,
+                    })
+                    var eq_args = Vec.new()
+                    eq_args.push(lhs)
+                    eq_args.push(rhs)
+                    let eq_call = self.add_expr(Expr {
+                        kind: EXPR_CALL,
+                        op: 0,
+                        int_val: 0i64,
+                        str_val: String.new(),
+                        target_type: String.new(),
+                        left: eq_fn,
+                        right: 0usize,
+                        args: eq_args,
+                        field_name: String.new(),
+                        expr_line: d_line,
+                        expr_col: 1i64,
+                    })
+                    let zero_e = self.add_expr(Expr {
+                        kind: EXPR_INT,
+                        op: 0,
+                        int_val: 0i64,
+                        str_val: String.new(),
+                        target_type: String.new(),
+                        left: 0usize,
+                        right: 0usize,
+                        args: Vec.new(),
+                        field_name: String.new(),
+                        expr_line: d_line,
+                        expr_col: 1i64,
+                    })
+                    neq_e = self.add_expr(Expr {
+                        kind: EXPR_BINARY,
+                        op: TOK_EQEQ,
+                        int_val: 0i64,
+                        str_val: String.new(),
+                        target_type: String.new(),
+                        left: eq_call,
+                        right: zero_e,
+                        args: Vec.new(),
+                        field_name: String.new(),
+                        expr_line: d_line,
+                        expr_col: 1i64,
+                    })
+                } else {
+                    neq_e = self.add_expr(Expr {
+                        kind: EXPR_BINARY,
+                        op: TOK_NEQ,
+                        int_val: 0i64,
+                        str_val: String.new(),
+                        target_type: String.new(),
+                        left: lhs,
+                        right: rhs,
+                        args: Vec.new(),
+                        field_name: String.new(),
+                        expr_line: d_line,
+                        expr_col: 1i64,
+                    })
+                }
+                let f_e = self.add_expr(Expr {
+                    kind: EXPR_BOOL,
+                    op: 0,
+                    int_val: 0i64,
+                    str_val: String.new(),
+                    target_type: String.new(),
+                    left: 0usize,
+                    right: 0usize,
+                    args: Vec.new(),
+                    field_name: String.new(),
+                    expr_line: d_line,
+                    expr_col: 1i64,
+                })
+                let ret_f = self.add_stmt(Stmt {
+                    kind: STMT_RETURN,
+                    name: String.new(),
+                    type_name: String.new(),
+                    expr_id: f_e,
+                    index_expr: 0usize,
+                    then_stmts: Vec.new(),
+                    else_stmts: Vec.new(),
+                    body_stmts: Vec.new(),
+                    stmt_line: d_line,
+                    stmt_col: 1i64,
+                })
+                var then_s = Vec.new()
+                then_s.push(ret_f)
+                let if_st = self.add_stmt(Stmt {
+                    kind: STMT_IF,
+                    name: String.new(),
+                    type_name: String.new(),
+                    expr_id: neq_e,
+                    index_expr: 0usize,
+                    then_stmts: then_s,
+                    else_stmts: Vec.new(),
+                    body_stmts: Vec.new(),
+                    stmt_line: d_line,
+                    stmt_col: 1i64,
+                })
+                body.push(if_st)
+                fi = fi + 1usize
+            }
+            let t_e = self.add_expr(Expr {
+                kind: EXPR_BOOL,
+                op: 0,
+                int_val: 1i64,
+                str_val: String.new(),
+                target_type: String.new(),
+                left: 0usize,
+                right: 0usize,
+                args: Vec.new(),
+                field_name: String.new(),
+                expr_line: d_line,
+                expr_col: 1i64,
+            })
+            let ret_t = self.add_stmt(Stmt {
+                kind: STMT_RETURN,
+                name: String.new(),
+                type_name: String.new(),
+                expr_id: t_e,
+                index_expr: 0usize,
+                then_stmts: Vec.new(),
+                else_stmts: Vec.new(),
+                body_stmts: Vec.new(),
+                stmt_line: d_line,
+                stmt_col: 1i64,
+            })
+            body.push(ret_t)
+            var mname = String.from_str(s_name)
+            mname.push_str("__eq")
+            mname.push_byte(0u8)
+            var pnames = Vec.new()
+            pnames.push(String.from_str("self"))
+            pnames.push(String.from_str("other"))
+            var ptypes = Vec.new()
+            ptypes.push(String.from_str(s_name))
+            ptypes.push(String.from_str(s_name))
+            self.functions.push(FunctionDef {
+                fn_name: mname,
+                param_names: pnames,
+                param_types: ptypes,
+                ret_type: String.from_str("bool"),
+                body: body,
+                is_test: false,
+                is_async: false,
+                has_body: true,
+                source_id: self.current_source_id,
+                default_exprs: Vec.new(),
+                fn_line: d_line,
+            })
+        }
     }
 
     fn parse_program(var self) {
@@ -492,6 +997,9 @@ impl Parser {
             }
             var is_test = false
             var cfg_test = false
+            self.pending_derive_debug = false
+            self.pending_derive_clone = false
+            self.pending_derive_eq = false
             while self.peek_kind() == TOK_HASH {
                 self.advance()
                 if self.match_tok(TOK_LBRACKET) {
@@ -499,6 +1007,23 @@ impl Parser {
                     if str_eq(attr_name, "test") || str_eq(attr_name, "bench") {
                         is_test = true
                         self.advance()
+                    } else if str_eq(attr_name, "derive") {
+                        self.advance()
+                        if self.match_tok(TOK_LPAREN) {
+                            while self.peek_kind() != TOK_RPAREN && self.peek_kind() != TOK_EOF {
+                                let dname = self.peek_text()
+                                if str_eq(dname, "Debug") {
+                                    self.pending_derive_debug = true
+                                } else if str_eq(dname, "Clone") {
+                                    self.pending_derive_clone = true
+                                } else if str_eq(dname, "PartialEq") || str_eq(dname, "Eq") {
+                                    self.pending_derive_eq = true
+                                }
+                                self.advance()
+                                let _dc = self.match_tok(TOK_COMMA)
+                            }
+                            self.match_tok(TOK_RPAREN)
+                        }
                     } else if str_eq(attr_name, "cfg") {
                         self.advance()
                         if self.match_tok(TOK_LPAREN) {
@@ -640,11 +1165,15 @@ impl Parser {
                                 }
                                 m_name = short_name
                             }
+                            let has_def = fdef.has_body
+                            self.functions.ptr[fn_idx_before].has_body = false
                             trait_methods.push(TraitMethodDef {
                                 method_name: m_name,
                                 param_names: fdef.param_names,
                                 param_types: fdef.param_types,
                                 ret_type: fdef.ret_type,
+                                fn_idx: fn_idx_before,
+                                has_default_body: has_def,
                             })
                         }
                     } else {
@@ -657,6 +1186,8 @@ impl Parser {
                     methods: trait_methods,
                 })
             } else if str_eq(self.peek_text(), "impl") {
+                let impl_l = self.cur_tok_line()
+                let impl_c = self.cur_tok_col()
                 self.advance() // skip 'impl'
                 if self.peek_kind() == TOK_LT {
                     while self.peek_kind() != TOK_GT && self.peek_kind() != TOK_EOF {
@@ -676,6 +1207,7 @@ impl Parser {
                         self.advance()
                     }
                 }
+                var trait_for_impl = String.new()
                 if str_eq(self.peek_text(), "for") {
                     self.advance() // skip 'for'
                     let t_trait = String.from_str(target_name.as_ptr() as str)
@@ -693,6 +1225,7 @@ impl Parser {
                         trait_name: t_trait,
                         target_struct_name: String.from_str(s_struct.as_ptr() as str),
                     })
+                    trait_for_impl = String.from_str(target_name.as_ptr() as str)
                     target_name = s_struct
                 }
                 let struct_name = target_name
@@ -712,6 +1245,83 @@ impl Parser {
                     }
                 }
                 let _disc1 = self.expect_tok(TOK_RBRACE, "}")
+                if trait_for_impl.len() > 0usize {
+                    let tr_s = trait_for_impl.as_ptr() as str
+                    let st_s = struct_name.as_ptr() as str
+                    var tri = 0usize
+                    while tri < self.traits.len {
+                        let trd = self.traits.ptr[tri]
+                        if str_eq(trd.trait_name.as_ptr() as str, tr_s) {
+                            var tmi = 0usize
+                            while tmi < trd.methods.len {
+                                let tm = trd.methods.ptr[tmi]
+                                let tm_s = tm.method_name.as_ptr() as str
+                                var expected_fn = String.from_str(st_s)
+                                expected_fn.push_str("__")
+                                expected_fn.push_str(tm_s)
+                                expected_fn.push_byte(0u8)
+                                let exp_s = expected_fn.as_ptr() as str
+                                var has_impl_m = false
+                                var fi_chk = 0usize
+                                while fi_chk < self.functions.len {
+                                    if str_eq(self.functions.ptr[fi_chk].fn_name.as_ptr() as str, exp_s) {
+                                        has_impl_m = true
+                                        break
+                                    }
+                                    fi_chk = fi_chk + 1usize
+                                }
+                                if !has_impl_m {
+                                    if tm.has_default_body && tm.fn_idx < self.functions.len {
+                                        let src_fn = self.functions.ptr[tm.fn_idx]
+                                        var new_pnames = Vec.new()
+                                        var new_ptypes = Vec.new()
+                                        var pi2 = 0usize
+                                        while pi2 < src_fn.param_names.len {
+                                            new_pnames.push(String.from_str(src_fn.param_names.ptr[pi2].as_ptr() as str))
+                                            let pty_s = src_fn.param_types.ptr[pi2].as_ptr() as str
+                                            if str_eq(pty_s, tr_s) || str_eq(pty_s, "Self") {
+                                                new_ptypes.push(String.from_str(st_s))
+                                            } else {
+                                                new_ptypes.push(String.from_str(pty_s))
+                                            }
+                                            pi2 = pi2 + 1usize
+                                        }
+                                        var new_ret = String.from_str(src_fn.ret_type.as_ptr() as str)
+                                        if str_eq(new_ret.as_ptr() as str, "Self") {
+                                            new_ret = String.from_str(st_s)
+                                        }
+                                        self.functions.push(FunctionDef {
+                                            fn_name: expected_fn,
+                                            param_names: new_pnames,
+                                            param_types: new_ptypes,
+                                            ret_type: new_ret,
+                                            body: src_fn.body,
+                                            is_test: false,
+                                            is_async: src_fn.is_async,
+                                            has_body: true,
+                                            source_id: src_fn.source_id,
+                                            default_exprs: src_fn.default_exprs,
+                                            fn_line: src_fn.fn_line,
+                                        })
+                                    } else {
+                                        var err = String.new()
+                                        err.push_str("trait implementation for '")
+                                        err.push_str(st_s)
+                                        err.push_str("' is missing required method '")
+                                        err.push_str(tm_s)
+                                        err.push_str("' from trait '")
+                                        err.push_str(tr_s)
+                                        err.push_str("'")
+                                        self.report_error("E0032", err.as_ptr() as str, impl_l, impl_c)
+                                    }
+                                }
+                                tmi = tmi + 1usize
+                            }
+                            break
+                        }
+                        tri = tri + 1usize
+                    }
+                }
             } else if self.peek_kind() == TOK_ENUM || str_eq(self.peek_text(), "enum") {
                 self.advance() // skip 'enum'
                 let e_name = String.from_str(self.peek_text())

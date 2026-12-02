@@ -14,9 +14,14 @@ impl Parser {
             ty.push_str("var ")
             self.advance()
         }
-        if self.peek_kind() == TOK_FN || str_eq(self.peek_text(), "fn") {
+        if self.peek_kind() == TOK_FN || str_eq(self.peek_text(), "fn") || (self.peek_kind() == TOK_IDENT && str_eq(self.peek_text(), "closure") && self.pos + 1usize < self.tokens.len && self.tokens.ptr[self.pos + 1usize].kind == TOK_LPAREN) {
+            let is_clos_kw = str_eq(self.peek_text(), "closure")
             self.advance()
-            ty.push_str("fn")
+            if is_clos_kw {
+                ty.push_str("closure")
+            } else {
+                ty.push_str("fn")
+            }
             if self.match_tok(TOK_LPAREN) {
                 ty.push_str("(")
                 var paren_depth = 1i64

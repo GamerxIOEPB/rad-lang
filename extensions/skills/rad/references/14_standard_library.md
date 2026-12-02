@@ -152,19 +152,21 @@ fn main() -> i32 {
 - **`metrics.rad`**: Zero-dependency counters, gauges, histograms, and Prometheus text exposition.
 - **`dotenv.rad`**: `.env` parser, serializer, and environment variable loader.
 - **`bitset.rad`**: Dynamic compact bitsets with bitwise set algebra (`and`, `or`, `xor`, popcount).
+- **`hex.rad` & `base32.rad`**: Hexadecimal and RFC 4648 Base32 codecs.
+- **`ringbuf.rad` & `bloom.rad`**: Fixed-capacity `RingBuffer` and `CountingBloom` filter.
 
 ---
 
 ## 14.4 Built-in Ecosystem Packages (`lib/rad/`)
 
-Rad v0.2.6 bundles **31** self-contained library packages directly under `lib/rad/` with zero external dependencies:
+Rad v0.2.6 bundles **37** self-contained library packages directly under `lib/rad/` with zero external dependencies:
 
-- **Systems, Networking & Data**: `rad-json`, `rad-toml`, `rad-yaml`, `rad-xml`, `rad-http`, `rad-net`, `rad-sql`, `rad-sqlite`, `rad-parquet`, `rad-zip`, `rad-diff`, `rad-cli`, `rad-args`, `rad-log`, `rad-fmt`, `rad-sync`, `rad-time`, `rad-math`, `rad-test`, `rad-raft`
+- **Systems, Networking & Data**: `rad-json`, `rad-toml`, `rad-yaml`, `rad-xml`, `rad-msgpack`, `rad-http`, `rad-net`, `rad-sql`, `rad-sqlite`, `rad-parquet`, `rad-zip`, `rad-diff`, `rad-markdown`, `rad-tmpl`, `rad-cron`, `rad-crdt`, `rad-pdf`, `rad-cli`, `rad-args`, `rad-log`, `rad-fmt`, `rad-sync`, `rad-time`, `rad-math`, `rad-test`, `rad-raft`
 - **Graphics, Audio, GPU & UI**: `rad-tui`, `rad-gfx`, `rad-gui`, `rad-gpu`, `rad-sound`, `rad-image`, `rad-font`, `rad-dsp`
 - **Security, WebAssembly, AI & Algorithms**:
   - `rad-crypto`: SHA-256, HMAC-SHA256, HKDF, ChaCha20, AEAD Box
   - `rad-zk`: Zero-knowledge proof primitives
-  - `rad-wasm`: WebAssembly binary decoder & sandboxed VM (executing compiled `radc --target=wasm32-unknown-unknown` modules natively)
+  - `rad-wasm`: WebAssembly binary decoder, WASI preview1 host runtime (`fd_write`, `args_get`, `clock_time_get`, `proc_exit`), and sandboxed VM (`wasm32-unknown-unknown` & `wasm32-wasi`)
   - `rad-ml`: Tensor linear algebra (`matmul`, `softmax`) and reverse-mode autograd `Tape`
   - `rad-ecs`: Generational Entity Component System (`World`, `SparseSet`, event bus)
   - `rad-search`: BM25 `InvertedIndex`, `VectorIndex` cosine similarity, and Reciprocal Rank Fusion

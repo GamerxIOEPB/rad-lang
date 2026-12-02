@@ -319,6 +319,9 @@ impl Codegen {
     }
 
     fn get_func_param_type(self, fname: str, param_idx: usize) -> str {
+        if str_eq(fname, "__rad_str_eq") {
+            return "ptr"
+        }
         let clean_fn = self.clean_type_name(fname)
         let resolved = self.resolve_function_name(clean_fn, 0usize)
         var fi = 0usize
@@ -377,14 +380,14 @@ impl Codegen {
             if param_idx == 0usize { return "ptr" }
             return "i64"
         }
-        if str_starts_with(fname, "syscall") {
+        if str_starts_with(fname, "syscall") || str_eq(fname, "__rad_str_eq") {
             return "i64"
         }
         return "i64"
     }
 
     fn get_raw_func_ret_type(self, fname: str) -> str {
-        if str_starts_with(fname, "syscall") {
+        if str_starts_with(fname, "syscall") || str_eq(fname, "__rad_str_eq") {
             return "i64"
         }
         let clean_fn = self.clean_type_name(fname)
@@ -408,7 +411,7 @@ impl Codegen {
     }
 
     fn get_func_ret_type(self, fname: str) -> str {
-        if str_starts_with(fname, "syscall") {
+        if str_starts_with(fname, "syscall") || str_eq(fname, "__rad_str_eq") {
             return "i64"
         }
         let clean_fn = self.clean_type_name(fname)

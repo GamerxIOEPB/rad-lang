@@ -1,0 +1,289 @@
+// ==============================================================================
+// rad-tmpl — Zero-Dependency Pure-Rad Text & HTML Template Engine
+// ==============================================================================
+
+fn tmpl_str_len(s: str) -> usize {
+    if (s as usize) == 0usize { return 0usize }
+    let p = s as *raw u8
+    var i: usize = 0usize
+    while p[i] != 0u8 { i += 1usize }
+    return i
+}
+
+fn tmpl_str_eq(a: str, b: str) -> bool {
+    let pa = a as *raw u8
+    let pb = b as *raw u8
+    var i: usize = 0usize
+    while true {
+        if pa[i] != pb[i] { return false }
+        if pa[i] == 0u8 { return true }
+        i += 1usize
+    }
+    return true
+}
+
+fn tmpl_starts_with(s: str, prefix: str) -> bool {
+    let ps = s as *raw u8
+    let pp = prefix as *raw u8
+    var i: usize = 0usize
+    while pp[i] != 0u8 {
+        if ps[i] != pp[i] { return false }
+        i += 1usize
+    }
+    return true
+}
+
+pub struct TemplateContext {
+    keys: Vec<String>,
+    vals: Vec<String>,
+    list_keys: Vec<String>,
+    list_vals: Vec<Vec<String>>,
+}
+
+impl TemplateContext {
+    pub fn new() -> TemplateContext {
+        return TemplateContext {
+            keys: Vec.new(),
+            vals: Vec.new(),
+            list_keys: Vec.new(),
+            list_vals: Vec.new(),
+        }
+    }
+
+    pub fn set(var self, key: str, val: str) {
+        for i in 0usize..self.keys.len {
+            if tmpl_str_eq(self.keys.ptr[i].as_ptr() as str, key) {
+                self.vals.ptr[i] = String.from_str(val)
+                return
+            }
+        }
+        self.keys.push(String.from_str(key))
+        self.vals.push(String.from_str(val))
+    }
+
+    pub fn set_list(var self, key: str, items: Vec<String>) {
+        self.list_keys.push(String.from_str(key))
+        self.list_vals.push(items)
+    }
+
+    pub fn get(self, key: str) -> Option<String> {
+        for i in 0usize..self.keys.len {
+            if tmpl_str_eq(self.keys.ptr[i].as_ptr() as str, key) {
+                return Option::Some(String.from_str(self.vals.ptr[i].as_ptr() as str))
+            }
+        }
+        return Option::None
+    }
+
+    pub fn get_list(self, key: str) -> Option<Vec<String>> {
+        for i in 0usize..self.list_keys.len {
+            if tmpl_str_eq(self.list_keys.ptr[i].as_ptr() as str, key) {
+                return Option::Some(self.list_vals.ptr[i])
+            }
+        }
+        return Option::None
+    }
+}
+
+fn tmpl_trim(s: str) -> String {
+    let p = s as *raw u8
+    let n = tmpl_str_len(s)
+    var a: usize = 0usize
+    while a < n && (p[a] == 32u8 || p[a] == 9u8 || p[a] == 10u8 || p[a] == 13u8) { a += 1usize }
+    var b = n
+    while b > a && (p[b - 1usize] == 32u8 || p[b - 1usize] == 9u8 || p[b - 1usize] == 10u8 || p[b - 1usize] == 13u8) { b -= 1usize }
+    var out = String.new()
+    for i in a..b { out.push_byte(p[i]) }
+    return out
+}
+
+fn tmpl_apply_filter(val: str, flt: str) -> String {
+    let p = val as *raw u8
+    let n = tmpl_str_len(val)
+    var out = String.new()
+    if tmpl_str_eq(flt, "upper") {
+        for i in 0usize..n {
+            var ch = p[i]
+            if ch >= 97u8 && ch <= 122u8 { ch -= 32u8 }
+            out.push_byte(ch)
+        }
+        return out
+    }
+    if tmpl_str_eq(flt, "lower") {
+        for i in 0usize..n {
+            var ch = p[i]
+            if ch >= 65u8 && ch <= 90u8 { ch += 32u8 }
+            out.push_byte(ch)
+        }
+        return out
+    }
+    if tmpl_str_eq(flt, "trim") { return tmpl_trim(val) }
+    if tmpl_str_eq(flt, "escape") {
+        for i in 0usize..n {
+            let ch = p[i]
+            if ch == 60u8 { out.push_str("&lt;") }
+            else if ch == 62u8 { out.push_str("&gt;") }
+            else if ch == 38u8 { out.push_str("&amp;") }
+            else if ch == 34u8 { out.push_str("&quot;") }
+            else { out.push_byte(ch) }
+        }
+        return out
+    }
+    out.push_str(val)
+    return out
+}
+
+fn tmpl_eval_expr(expr: str, ctx: TemplateContext) -> String {
+    let p = expr as *raw u8
+    let n = tmpl_str_len(expr)
+    var pipe_idx: usize = n
+    for i in 0usize..n {
+        if p[i] == 124u8 { pipe_idx = i; break } // '|'
+    }
+    var key_raw = String.new()
+    for i in 0usize..pipe_idx { key_raw.push_byte(p[i]) }
+    let key = tmpl_trim(key_raw.as_ptr() as str)
+    var val = ctx.get(key.as_ptr() as str) ?? String.new()
+    if pipe_idx < n {
+        var flt_raw = String.new()
+        for i in (pipe_idx + 1usize)..n { flt_raw.push_byte(p[i]) }
+        let flt = tmpl_trim(flt_raw.as_ptr() as str)
+        val = tmpl_apply_filter(val.as_ptr() as str, flt.as_ptr() as str)
+    }
+    return val
+}
+
+fn tmpl_find_sub(s: str, start: usize, end: usize, a: u8, b: u8) -> Option<usize> {
+    let p = s as *raw u8
+    var i = start
+    while i + 1usize < end {
+        if p[i] == a && p[i + 1usize] == b { return Option::Some(i) }
+        i += 1usize
+    }
+    return Option::None
+}
+
+fn tmpl_render_slice(src: str, start: usize, end: usize, var ctx: TemplateContext) -> String {
+    let p = src as *raw u8
+    var out = String.new()
+    var pos = start
+    while pos < end {
+        if pos + 1usize < end && p[pos] == 123u8 && p[pos + 1usize] == 123u8 { // {{
+            if let Option::Some(close) = tmpl_find_sub(src, pos + 2usize, end, 125u8, 125u8) {
+                var raw_e = String.new()
+                for k in (pos + 2usize)..close { raw_e.push_byte(p[k]) }
+                let trimmed = tmpl_trim(raw_e.as_ptr() as str)
+                let res = tmpl_eval_expr(trimmed.as_ptr() as str, ctx)
+                out.push_str(res.as_ptr() as str)
+                pos = close + 2usize
+                continue
+            }
+        }
+        if pos + 1usize < end && p[pos] == 123u8 && p[pos + 1usize] == 37u8 { // {%
+            if let Option::Some(close) = tmpl_find_sub(src, pos + 2usize, end, 37u8, 125u8) {
+                var raw_tag = String.new()
+                for k in (pos + 2usize)..close { raw_tag.push_byte(p[k]) }
+                let tag = tmpl_trim(raw_tag.as_ptr() as str)
+                let tag_s = tag.as_ptr() as str
+                if tmpl_starts_with(tag_s, "if ") {
+                    let cond_key = tmpl_trim((tag_s as usize + 3usize) as str)
+                    var scan = close + 2usize
+                    var depth: usize = 1usize
+                    var else_s: usize = end
+                    var else_e: usize = end
+                    var endif_s: usize = end
+                    var endif_e: usize = end
+                    while scan < end {
+                        if scan + 1usize < end && p[scan] == 123u8 && p[scan + 1usize] == 37u8 {
+                            if let Option::Some(tc) = tmpl_find_sub(src, scan + 2usize, end, 37u8, 125u8) {
+                                var sub_t = String.new()
+                                for k in (scan + 2usize)..tc { sub_t.push_byte(p[k]) }
+                                let tt = tmpl_trim(sub_t.as_ptr() as str)
+                                let tts = tt.as_ptr() as str
+                                if tmpl_starts_with(tts, "if ") { depth += 1usize }
+                                else if tmpl_str_eq(tts, "else") && depth == 1usize { else_s = scan; else_e = tc + 2usize }
+                                else if tmpl_str_eq(tts, "endif") {
+                                    depth -= 1usize
+                                    if depth == 0usize { endif_s = scan; endif_e = tc + 2usize; break }
+                                }
+                                scan = tc + 2usize
+                                continue
+                            }
+                        }
+                        scan += 1usize
+                    }
+                    let cval = ctx.get(cond_key.as_ptr() as str) ?? String.new()
+                    let is_true = cval.len() > 0usize && !tmpl_str_eq(cval.as_ptr() as str, "false") && !tmpl_str_eq(cval.as_ptr() as str, "0")
+                    if is_true {
+                        let b_end = if else_s < endif_s { else_s } else { endif_s }
+                        out.push_str(tmpl_render_slice(src, close + 2usize, b_end, ctx).as_ptr() as str)
+                    } else if else_e < endif_s {
+                        out.push_str(tmpl_render_slice(src, else_e, endif_s, ctx).as_ptr() as str)
+                    }
+                    pos = endif_e
+                    continue
+                }
+                if tmpl_starts_with(tag_s, "for ") {
+                    // {% for item in list %}
+                    let rest = (tag_s as usize + 4usize) as str
+                    let rp = rest as *raw u8
+                    let rn = tmpl_str_len(rest)
+                    var in_idx: usize = rn
+                    var ri: usize = 0usize
+                    while ri + 4usize <= rn {
+                        if rp[ri] == 32u8 && rp[ri + 1usize] == 105u8 && rp[ri + 2usize] == 110u8 && rp[ri + 3usize] == 32u8 {
+                            in_idx = ri; break
+                        }
+                        ri += 1usize
+                    }
+                    var item_v = String.new()
+                    for k in 0usize..in_idx { item_v.push_byte(rp[k]) }
+                    let var_name = tmpl_trim(item_v.as_ptr() as str)
+                    var list_v = String.new()
+                    if in_idx + 4usize < rn {
+                        for k in (in_idx + 4usize)..rn { list_v.push_byte(rp[k]) }
+                    }
+                    let list_name = tmpl_trim(list_v.as_ptr() as str)
+
+                    var scan = close + 2usize
+                    var depth: usize = 1usize
+                    var end_s: usize = end
+                    var end_e: usize = end
+                    while scan < end {
+                        if scan + 1usize < end && p[scan] == 123u8 && p[scan + 1usize] == 37u8 {
+                            if let Option::Some(tc) = tmpl_find_sub(src, scan + 2usize, end, 37u8, 125u8) {
+                                var sub_t = String.new()
+                                for k in (scan + 2usize)..tc { sub_t.push_byte(p[k]) }
+                                let tt = tmpl_trim(sub_t.as_ptr() as str)
+                                let tts = tt.as_ptr() as str
+                                if tmpl_starts_with(tts, "for ") { depth += 1usize }
+                                else if tmpl_str_eq(tts, "endfor") {
+                                    depth -= 1usize
+                                    if depth == 0usize { end_s = scan; end_e = tc + 2usize; break }
+                                }
+                                scan = tc + 2usize
+                                continue
+                            }
+                        }
+                        scan += 1usize
+                    }
+                    if let Option::Some(items) = ctx.get_list(list_name.as_ptr() as str) {
+                        for ii in 0usize..items.len {
+                            ctx.set(var_name.as_ptr() as str, items.ptr[ii].as_ptr() as str)
+                            out.push_str(tmpl_render_slice(src, close + 2usize, end_s, ctx).as_ptr() as str)
+                        }
+                    }
+                    pos = end_e
+                    continue
+                }
+            }
+        }
+        out.push_byte(p[pos])
+        pos += 1usize
+    }
+    return out
+}
+
+pub fn render_template(src: str, var ctx: TemplateContext) -> String {
+    return tmpl_render_slice(src, 0usize, tmpl_str_len(src), ctx)
+}

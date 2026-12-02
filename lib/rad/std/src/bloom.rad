@@ -1,0 +1,84 @@
+// ==============================================================================
+// std/src/bloom.rad — 4-bit Counting Bloom Filter (Supports Insert & Remove)
+// ==============================================================================
+
+pub struct CountingBloom {
+    counters: Vec<i64>,
+    num_slots: usize,
+    num_hashes: usize,
+}
+
+fn bf_str_len(s: str) -> usize {
+    if (s as usize) == 0usize { return 0usize }
+    let p = s as *raw u8
+    var i: usize = 0usize
+    while p[i] != 0u8 { i += 1usize }
+    return i
+}
+
+fn bf_fnv1a(s: str, seed: u64) -> u64 {
+    let p = s as *raw u8
+    let n = bf_str_len(s)
+    var h: u64 = 14695981039346656037u64 ^ seed
+    for i in 0usize..n {
+        h ^= p[i] as u64
+        h = h * 1099511628211u64
+    }
+    return h
+}
+
+impl CountingBloom {
+    pub fn new(num_slots: usize, num_hashes: usize) -> CountingBloom {
+        var slots = num_slots
+        if slots < 64usize { slots = 64usize }
+        var k = num_hashes
+        if k == 0usize { k = 3usize }
+        var c: Vec<i64> = Vec.new()
+        for _i in 0usize..slots { c.push(0i64) }
+        return CountingBloom { counters: c, num_slots: slots, num_hashes: k }
+    }
+
+    pub fn insert(var self, key: str) {
+        let h1 = bf_fnv1a(key, 0u64)
+        let h2 = bf_fnv1a(key, 0x9e3779b97f4a7c15u64) | 1u64
+        for i in 0usize..self.num_hashes {
+            let raw = (h1 + (i as u64) * h2) & 0x7fffffffffffffffu64
+            let idx = (raw % (self.num_slots as u64)) as usize
+            self.counters.ptr[idx] = self.counters.ptr[idx] + 1i64
+        }
+    }
+
+    pub fn remove(var self, key: str) {
+        if !self.might_contain(key) { return }
+        let h1 = bf_fnv1a(key, 0u64)
+        let h2 = bf_fnv1a(key, 0x9e3779b97f4a7c15u64) | 1u64
+        for i in 0usize..self.num_hashes {
+            let raw = (h1 + (i as u64) * h2) & 0x7fffffffffffffffu64
+            let idx = (raw % (self.num_slots as u64)) as usize
+            if self.counters.ptr[idx] > 0i64 {
+                self.counters.ptr[idx] = self.counters.ptr[idx] - 1i64
+            }
+        }
+    }
+
+    pub fn might_contain(self, key: str) -> bool {
+        let h1 = bf_fnv1a(key, 0u64)
+        let h2 = bf_fnv1a(key, 0x9e3779b97f4a7c15u64) | 1u64
+        for i in 0usize..self.num_hashes {
+            let raw = (h1 + (i as u64) * h2) & 0x7fffffffffffffffu64
+            let idx = (raw % (self.num_slots as u64)) as usize
+            if self.counters.ptr[idx] == 0i64 {
+                return false
+            }
+        }
+        return true
+    }
+
+    pub fn clear(var self) {
+        for i in 0usize..self.counters.len { self.counters.ptr[i] = 0i64 }
+    }
+
+    pub fn drop(var self) {
+        self.counters.drop()
+    }
+}

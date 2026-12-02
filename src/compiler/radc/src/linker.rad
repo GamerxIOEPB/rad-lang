@@ -86,7 +86,11 @@ fn invoke_linker(ir_path: String, out_path: String, opt_level: String, linker_cm
     let is_wasm = str_starts_with(target_triple.as_ptr() as str, "wasm32")
     var effective_target = "x86_64-unknown-linux-musl"
     if is_wasm {
-        effective_target = "wasm32-unknown-unknown"
+        if str_contains(target_triple.as_ptr() as str, "wasi") {
+            effective_target = "wasm32-wasi"
+        } else {
+            effective_target = "wasm32-unknown-unknown"
+        }
     } else if target_triple.len() > 0usize && !str_eq(target_triple.as_ptr() as str, "x86_64-unknown-linux-gnu") {
         effective_target = target_triple.as_ptr() as str
     }

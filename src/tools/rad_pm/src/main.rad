@@ -303,7 +303,29 @@ fn main(argc: i32, argv: *raw *raw u8) -> i32 {
             i = i + 1
         }
         if is_jit {
-            println("[rad run --jit] Executing target via high-performance JIT engine...")
+            println("[rad run --jit] Compiling & executing via ephemeral JIT fast-path...")
+            let radc_bin = find_radc_compiler(argv0)
+            let jit_bin = make_tmp_path("rad_jit_run", "")
+            var jcmd = String.from_str(radc_bin.as_ptr() as str)
+            if file_exists("src/main.rad") {
+                jcmd.push_str(" src/*.rad -O0 -o ")
+            } else if file_exists("main.rad") {
+                jcmd.push_str(" *.rad -O0 -o ")
+            } else {
+                println("error: could not find `src/main.rad` or `main.rad`")
+                return 1
+            }
+            jcmd.push_str(jit_bin.as_ptr() as str)
+            let cst = system(jcmd.as_ptr() as str)
+            if cst != 0 { return cst }
+            var exec_cmd = String.from_str(jit_bin.as_ptr() as str)
+            if str_len(run_args) > 0usize {
+                exec_cmd.push_str(" ")
+                exec_cmd.push_str(run_args)
+            }
+            let rst = system(exec_cmd.as_ptr() as str)
+            let _rmj = remove(jit_bin.as_ptr() as str)
+            return rst
         }
         return cmd_run(is_release, target_triple, run_args, argv0)
     }
@@ -412,6 +434,46 @@ fn main(argc: i32, argv: *raw *raw u8) -> i32 {
 
     if str_eq(cmd, "lsp") {
         return run_lsp_server(argv0)
+    }
+
+    if str_eq(cmd, "dap") {
+        return run_dap_server(argv0)
+    }
+
+    if str_eq(cmd, "watch") {
+        var sub_cmd = "build"
+        var once_mode = false
+        var wi = 2
+        while wi < argc {
+            let arg = argv[wi] as str
+            if str_eq(arg, "--once") { once_mode = true }
+            else if !str_starts_with(arg, "-") { sub_cmd = arg }
+            wi += 1
+        }
+        var last_hash = compute_project_digest(sub_cmd)
+        println(f"[rad watch] Watching project for `{sub_cmd}`...")
+        while true {
+            var run_st = 0
+            if str_eq(sub_cmd, "test") {
+                run_st = cmd_test(2, argv, argv0)
+            } else if str_eq(sub_cmd, "run") {
+                run_st = cmd_run(false, "", "", argv0)
+            } else {
+                run_st = cmd_build(false, "", argv0)
+            }
+            let _unused = run_st
+            if once_mode { break }
+            while true {
+                let _sl = system("sleep 0.5")
+                let cur_h = compute_project_digest(sub_cmd)
+                if !str_eq(cur_h.as_ptr() as str, last_hash.as_ptr() as str) {
+                    last_hash = cur_h
+                    println("[rad watch] Change detected, re-running...")
+                    break
+                }
+            }
+        }
+        return 0
     }
 
     if str_eq(cmd, "toolchain") {

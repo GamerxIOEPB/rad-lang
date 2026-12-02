@@ -516,6 +516,44 @@ impl Codegen {
         }
     }
 
+    fn find_var_type_in_fn(self, fn_idx: usize, vname: str) -> str {
+        if fn_idx >= self.parser.functions.len {
+            return ""
+        }
+        let fdef = self.parser.functions.ptr[fn_idx]
+        var pi = 0usize
+        while pi < fdef.param_names.len {
+            if str_eq(fdef.param_names.ptr[pi].as_ptr() as str, vname) {
+                return fdef.param_types.ptr[pi].as_ptr() as str
+            }
+            pi = pi + 1usize
+        }
+        var bi = 0usize
+        while bi < fdef.body.len {
+            let ty = self.find_var_type_in_stmts(fdef.body.ptr[bi], vname)
+            if str_len(ty) > 0usize {
+                return ty
+            }
+            bi = bi + 1usize
+        }
+        var mi = 0usize
+        while mi < self.closure_metas.len {
+            if self.closure_metas.ptr[mi].fn_idx == fn_idx {
+                let cm = self.closure_metas.ptr[mi]
+                var ci = 0usize
+                while ci < cm.cap_vars.len {
+                    if str_eq(cm.cap_vars.ptr[ci].as_ptr() as str, vname) && ci < cm.cap_types.len {
+                        return cm.cap_types.ptr[ci].as_ptr() as str
+                    }
+                    ci = ci + 1usize
+                }
+                break
+            }
+            mi = mi + 1usize
+        }
+        return ""
+    }
+
     fn check_lambda_capture_fn(var self, fn_idx: usize, outer_vars: Vec<String>) {
         if fn_idx >= self.parser.functions.len {
             return
@@ -556,18 +594,30 @@ impl Codegen {
             }
             ci = ci + 1usize
         }
+        var cap_types = Vec.new()
+        var cti = 0usize
+        while cti < filtered_caps.len {
+            let ct = self.find_var_type_in_fn(self.current_func_idx, filtered_caps.ptr[cti].as_ptr() as str)
+            if str_len(ct) > 0usize {
+                cap_types.push(String.from_str(ct))
+            } else {
+                cap_types.push(String.from_str("i64"))
+            }
+            cti = cti + 1usize
+        }
         var found = false
         var mi = 0usize
         while mi < self.closure_metas.len {
             if self.closure_metas.ptr[mi].fn_idx == fn_idx {
                 self.closure_metas.ptr[mi].cap_vars = filtered_caps
+                self.closure_metas.ptr[mi].cap_types = cap_types
                 found = true
                 break
             }
             mi = mi + 1usize
         }
         if !found {
-            self.closure_metas.push(ClosureMeta { fn_idx: fn_idx, cap_vars: filtered_caps })
+            self.closure_metas.push(ClosureMeta { fn_idx: fn_idx, cap_vars: filtered_caps, cap_types: cap_types })
         }
         bi = 0usize
         while bi < ldef.body.len {
@@ -940,11 +990,11 @@ impl Codegen {
                     var exp_arg_ty = self.find_fn_param_raw_type(callee_name, ai)
                     if str_len(exp_arg_ty) == 0usize && ai == 1usize {
                         if str_eq(callee_name, "for_each") || str_eq(callee_name, "Vec__for_each") {
-                            exp_arg_ty = "fn(i64)"
+                            exp_arg_ty = "closure(i64)"
                         } else if str_eq(callee_name, "map") || str_eq(callee_name, "Vec__map") {
-                            exp_arg_ty = "fn(i64) -> i64"
+                            exp_arg_ty = "closure(i64) -> i64"
                         } else if str_eq(callee_name, "filter") || str_eq(callee_name, "Vec__filter") {
-                            exp_arg_ty = "fn(i64) -> i64"
+                            exp_arg_ty = "closure(i64) -> i64"
                         }
                     }
                     self.propagate_lambda_ctx_expr(ep[expr_id].args.ptr[ai], exp_arg_ty)
@@ -985,11 +1035,11 @@ impl Codegen {
                 var exp_arg_ty = self.find_fn_param_raw_type(mangled_name, p_idx)
                 if str_len(exp_arg_ty) == 0usize && ai == 0usize {
                     if str_eq(member, "for_each") {
-                        exp_arg_ty = "fn(i64)"
+                        exp_arg_ty = "closure(i64)"
                     } else if str_eq(member, "map") {
-                        exp_arg_ty = "fn(i64) -> i64"
+                        exp_arg_ty = "closure(i64) -> i64"
                     } else if str_eq(member, "filter") {
-                        exp_arg_ty = "fn(i64) -> i64"
+                        exp_arg_ty = "closure(i64) -> i64"
                     }
                 }
                 self.propagate_lambda_ctx_expr(ep[expr_id].args.ptr[ai], exp_arg_ty)
@@ -1085,6 +1135,8 @@ impl Codegen {
         while fi < n_funcs {
             let fdef = self.parser.functions.ptr[fi]
             if fdef.has_body && !str_starts_with(fdef.fn_name.as_ptr() as str, "__rad_lambda_") {
+                let saved_fi0 = self.current_func_idx
+                self.current_func_idx = fi
                 var outer_vars = Vec.new()
                 var pi = 0usize
                 while pi < fdef.param_names.len {
@@ -1101,6 +1153,7 @@ impl Codegen {
                     self.walk_fn_for_lambda_captures_stmt(fdef.body.ptr[bi], outer_vars)
                     bi = bi + 1usize
                 }
+                self.current_func_idx = saved_fi0
             }
             fi = fi + 1usize
         }

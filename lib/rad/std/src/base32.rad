@@ -1,0 +1,71 @@
+// ==============================================================================
+// std/src/base32.rad — RFC 4648 Base32 Encoding & Decoding
+// ==============================================================================
+
+fn b32_str_len(s: str) -> usize {
+    if (s as usize) == 0usize { return 0usize }
+    let p = s as *raw u8
+    var i: usize = 0usize
+    while p[i] != 0u8 { i += 1usize }
+    return i
+}
+
+fn b32_alphabet(idx: usize) -> u8 {
+    let p = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567" as *raw u8
+    return p[idx & 31usize]
+}
+
+fn b32_decode_char(c: u8) -> i32 {
+    if c >= 65u8 && c <= 90u8 { return (c - 65u8) as i32 }
+    if c >= 97u8 && c <= 122u8 { return (c - 97u8) as i32 }
+    if c >= 50u8 && c <= 55u8 { return (c - 50u8 + 26u8) as i32 }
+    return -1
+}
+
+pub fn encode_base32(data: Vec<u8>) -> String {
+    var out = String.new()
+    if data.len == 0usize { return out }
+    var buf: u32 = 0u32
+    var bits: u32 = 0u32
+    for i in 0usize..data.len {
+        buf = (buf << 8u32) | (data.ptr[i] as u32)
+        bits += 8u32
+        while bits >= 5u32 {
+            bits -= 5u32
+            let idx = ((buf >> bits) & 31u32) as usize
+            out.push_byte(b32_alphabet(idx))
+        }
+    }
+    if bits > 0u32 {
+        let idx = ((buf << (5u32 - bits)) & 31u32) as usize
+        out.push_byte(b32_alphabet(idx))
+    }
+    while (out.len() % 8usize) != 0usize {
+        out.push_byte(61u8) // '='
+    }
+    return out
+}
+
+pub fn decode_base32(s: str) -> Option<Vec<u8>> {
+    let p = s as *raw u8
+    let n = b32_str_len(s)
+    var out: Vec<u8> = Vec.new()
+    var buf: u32 = 0u32
+    var bits: u32 = 0u32
+    for i in 0usize..n {
+        let ch = p[i]
+        if ch == 61u8 || ch == 32u8 || ch == 10u8 || ch == 13u8 { continue }
+        let v = b32_decode_char(ch)
+        if v < 0 {
+            out.drop()
+            return Option::None
+        }
+        buf = (buf << 5u32) | (v as u32)
+        bits += 5u32
+        if bits >= 8u32 {
+            bits -= 8u32
+            out.push(((buf >> bits) & 255u32) as u8)
+        }
+    }
+    return Option::Some(out)
+}

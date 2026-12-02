@@ -90,6 +90,8 @@ struct TraitMethodDef {
     param_names: Vec<String>,
     param_types: Vec<String>,
     ret_type: String,
+    fn_idx: usize,
+    has_default_body: bool,
 }
 
 struct TraitDef {

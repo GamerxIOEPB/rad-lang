@@ -318,9 +318,15 @@ pub fn cmd_test(argc: i32, argv: *raw *raw u8, argv0: str) -> i32 {
     var filter_str = ""
     var junit_path = ""
     var json_mode = false
+    var doc_only = false
     var i = 2
     while i < argc {
         let arg = argv[i] as str
+        if str_eq(arg, "--doc") {
+            doc_only = true
+            i = i + 1
+            continue
+        }
         if str_eq(arg, "--filter") && i + 1 < argc {
             filter_str = argv[i + 1] as str
             i = i + 2
@@ -361,7 +367,7 @@ pub fn cmd_test(argc: i32, argv: *raw *raw u8, argv0: str) -> i32 {
     var unit_symbols = Vec.new()
     var unit_displays = Vec.new()
 
-    if file_exists("src") {
+    if !doc_only && file_exists("src") {
         let src_list_path = make_tmp_path("rad_src_test_list", ".txt")
         var find_cmd = String.new()
         find_cmd.push_str("find src -type f -name '*.rad' > ")
@@ -399,7 +405,7 @@ pub fn cmd_test(argc: i32, argv: *raw *raw u8, argv0: str) -> i32 {
         filtered_displays = unit_displays
     }
 
-    if filtered_symbols.len > 0usize {
+    if !doc_only && filtered_symbols.len > 0usize {
         println("   Compiling unit tests...")
         let unit_runner_path = "target/.rad_unit_runner.rad"
         write_unit_runner(unit_runner_path, filtered_symbols, filtered_displays)
@@ -426,7 +432,7 @@ pub fn cmd_test(argc: i32, argv: *raw *raw u8, argv0: str) -> i32 {
     // =========================================================================
     // 2. INTEGRATION TESTS in tests/
     // =========================================================================
-    if file_exists("tests") {
+    if !doc_only && file_exists("tests") {
         let integ_list_path = make_tmp_path("rad_integ_test_list", ".txt")
         var tfind_cmd = String.new()
         tfind_cmd.push_str("find tests -maxdepth 2 -type f -name '*.rad' > ")

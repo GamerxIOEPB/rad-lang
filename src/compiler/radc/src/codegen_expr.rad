@@ -264,8 +264,9 @@ impl Codegen {
                     self.ir.push_str(int_to_str(ci as i32).as_ptr() as str)
                     self.ir.push_str("\n")
 
+                    let ir_cname = self.get_var_ir_name(cname)
                     self.ir.push_str("  store ptr %")
-                    self.ir.push_str(cname)
+                    self.ir.push_str(ir_cname)
                     self.ir.push_str(".addr, ptr %")
                     self.ir.push_str(int_to_str(slot_reg).as_ptr() as str)
                     self.ir.push_str(", align 8\n")

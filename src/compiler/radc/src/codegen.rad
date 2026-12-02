@@ -15,6 +15,7 @@ struct DeferThunkMeta {
 struct ClosureMeta {
     fn_idx: usize,
     cap_vars: Vec<String>,
+    cap_types: Vec<String>,
 }
 
 struct Codegen {
@@ -45,6 +46,9 @@ struct Codegen {
     scope_var_types: Vec<String>,
     scope_var_ir_names: Vec<String>,
     debug_locs: Vec<String>,
+    fn_captured_vars: Vec<String>,
+    closure_adapter_names: Vec<String>,
+    closure_adapter_ir: String,
 }
 
 impl Codegen {
@@ -70,6 +74,209 @@ impl Codegen {
         var sfx = String.from_str(", !dbg !")
         sfx.push_str(int_to_str(loc_id).as_ptr() as str)
         return sfx
+    }
+
+    fn is_var_captured_in_fn(self, vname: str) -> bool {
+        var i = 0usize
+        while i < self.fn_captured_vars.len {
+            if str_eq(self.fn_captured_vars.ptr[i].as_ptr() as str, vname) {
+                return true
+            }
+            i = i + 1usize
+        }
+        return false
+    }
+
+    fn collect_fn_lambda_captures_expr(var self, expr_id: usize) {
+        if expr_id == 0usize || expr_id >= self.parser.exprs.len {
+            return
+        }
+        let ep = self.parser.exprs.ptr
+        let k = ep[expr_id].kind
+        if k == EXPR_LAMBDA {
+            let l_idx = ep[expr_id].int_val as usize
+            let caps = self.get_lambda_caps(l_idx)
+            var ci = 0usize
+            while ci < caps.len {
+                let cname = caps.ptr[ci].as_ptr() as str
+                if !self.is_var_captured_in_fn(cname) {
+                    self.fn_captured_vars.push(String.from_str(cname))
+                }
+                ci = ci + 1usize
+            }
+        } else if k == EXPR_BINARY || k == EXPR_INDEX || k == EXPR_RANGE {
+            self.collect_fn_lambda_captures_expr(ep[expr_id].left)
+            self.collect_fn_lambda_captures_expr(ep[expr_id].right)
+        } else if k == EXPR_UNARY || k == EXPR_CAST || k == EXPR_FIELD_ACCESS || k == EXPR_AWAIT || k == EXPR_TRY {
+            self.collect_fn_lambda_captures_expr(ep[expr_id].left)
+        } else if k == EXPR_CALL || k == EXPR_METHOD_CALL || k == EXPR_ARRAY_LITERAL || k == EXPR_TUPLE || k == EXPR_FSTRING {
+            self.collect_fn_lambda_captures_expr(ep[expr_id].left)
+            self.collect_fn_lambda_captures_expr(ep[expr_id].right)
+            var ai = 0usize
+            while ai < ep[expr_id].args.len {
+                self.collect_fn_lambda_captures_expr(ep[expr_id].args.ptr[ai])
+                ai = ai + 1usize
+            }
+        } else if k == EXPR_IF {
+            self.collect_fn_lambda_captures_expr(ep[expr_id].left)
+            self.collect_fn_lambda_captures_expr(ep[expr_id].right)
+            if ep[expr_id].args.len > 0usize {
+                self.collect_fn_lambda_captures_expr(ep[expr_id].args.ptr[0usize])
+            }
+        } else if k == EXPR_BLOCK {
+            var bi = 0usize
+            while bi < ep[expr_id].args.len {
+                self.collect_fn_lambda_captures_stmt(ep[expr_id].args.ptr[bi])
+                bi = bi + 1usize
+            }
+            self.collect_fn_lambda_captures_expr(ep[expr_id].right)
+        }
+    }
+
+    fn collect_fn_lambda_captures_stmt(var self, stmt_id: usize) {
+        if stmt_id == 0usize || stmt_id >= self.parser.stmts.len {
+            return
+        }
+        let sp = self.parser.stmts.ptr
+        let k = sp[stmt_id].kind
+        if k == STMT_LET || k == STMT_VAR || k == STMT_ASSIGN || k == STMT_ASSIGN_INDEX || k == STMT_ASSIGN_FIELD || k == STMT_RETURN || k == STMT_EXPR {
+            self.collect_fn_lambda_captures_expr(sp[stmt_id].expr_id)
+            if k == STMT_ASSIGN_INDEX || k == STMT_ASSIGN_FIELD {
+                self.collect_fn_lambda_captures_expr(sp[stmt_id].index_expr)
+            }
+        } else if k == STMT_IF {
+            self.collect_fn_lambda_captures_expr(sp[stmt_id].expr_id)
+            var i = 0usize
+            while i < sp[stmt_id].then_stmts.len {
+                self.collect_fn_lambda_captures_stmt(sp[stmt_id].then_stmts.ptr[i])
+                i = i + 1usize
+            }
+            i = 0usize
+            while i < sp[stmt_id].else_stmts.len {
+                self.collect_fn_lambda_captures_stmt(sp[stmt_id].else_stmts.ptr[i])
+                i = i + 1usize
+            }
+        } else if k == STMT_WHILE || k == STMT_FOR_RANGE || k == STMT_FOR_IN {
+            self.collect_fn_lambda_captures_expr(sp[stmt_id].expr_id)
+            var i = 0usize
+            while i < sp[stmt_id].body_stmts.len {
+                self.collect_fn_lambda_captures_stmt(sp[stmt_id].body_stmts.ptr[i])
+                i = i + 1usize
+            }
+        }
+    }
+
+    fn coerce_fn_to_closure(var self, fn_reg: i32, raw_clos_ty: str) -> i32 {
+        var arg_llvm = Vec.new()
+        var ai = 0usize
+        while ai < 16usize {
+            let p_raw = self.parse_fn_ptr_param_type(raw_clos_ty, ai)
+            if str_len(p_raw) == 0usize {
+                break
+            }
+            arg_llvm.push(self.emit_llvm_type(p_raw))
+            ai = ai + 1usize
+        }
+        let ret_raw = self.extract_fn_ptr_ret_raw(raw_clos_ty)
+        let ret_llvm = self.emit_llvm_type(ret_raw)
+
+        var sym = String.from_str("__rad_fnclos_")
+        sym.push_str(int_to_str(arg_llvm.len as i32).as_ptr() as str)
+        var k = 0usize
+        while k < arg_llvm.len {
+            sym.push_byte(95u8)
+            sym.push_str(arg_llvm.ptr[k])
+            k = k + 1usize
+        }
+        sym.push_str("_r_")
+        sym.push_str(ret_llvm)
+        sym.push_byte(0u8)
+        let sym_s = sym.as_ptr() as str
+
+        var seen = false
+        var wi = 0usize
+        while wi < self.closure_adapter_names.len {
+            if str_eq(self.closure_adapter_names.ptr[wi].as_ptr() as str, sym_s) {
+                seen = true
+                break
+            }
+            wi = wi + 1usize
+        }
+        if !seen {
+            self.closure_adapter_names.push(String.from_str(sym_s))
+            var ad = String.from_str("define ")
+            ad.push_str(ret_llvm)
+            ad.push_str(" @")
+            ad.push_str(sym_s)
+            ad.push_str("(ptr %__env")
+            k = 0usize
+            while k < arg_llvm.len {
+                ad.push_str(", ")
+                ad.push_str(arg_llvm.ptr[k])
+                ad.push_str(" %a")
+                ad.push_str(int_to_str(k as i32).as_ptr() as str)
+                k = k + 1usize
+            }
+            ad.push_str(") {\nentry:\n  %fn = load ptr, ptr %__env, align 8\n  ")
+            if !str_eq(ret_llvm, "void") {
+                ad.push_str("%r = ")
+            }
+            ad.push_str("call ")
+            ad.push_str(ret_llvm)
+            ad.push_str(" %fn(")
+            k = 0usize
+            while k < arg_llvm.len {
+                if k > 0usize { ad.push_str(", ") }
+                ad.push_str(arg_llvm.ptr[k])
+                ad.push_str(" %a")
+                ad.push_str(int_to_str(k as i32).as_ptr() as str)
+                k = k + 1usize
+            }
+            ad.push_str(")\n")
+            if str_eq(ret_llvm, "void") {
+                ad.push_str("  ret void\n}\n\n")
+            } else {
+                ad.push_str("  ret ")
+                ad.push_str(ret_llvm)
+                ad.push_str(" %r\n}\n\n")
+            }
+            self.closure_adapter_ir.push_str(ad.as_ptr() as str)
+        }
+
+        let env_r = self.alloc_ssa()
+        self.ir.push_str("  %")
+        self.ir.push_str(int_to_str(env_r).as_ptr() as str)
+        self.ir.push_str(" = call ptr @malloc(i64 8)\n  store ptr %")
+        self.ir.push_str(int_to_str(fn_reg).as_ptr() as str)
+        self.ir.push_str(", ptr %")
+        self.ir.push_str(int_to_str(env_r).as_ptr() as str)
+        self.ir.push_str(", align 8\n")
+
+        let clos_r = self.alloc_ssa()
+        self.ir.push_str("  %")
+        self.ir.push_str(int_to_str(clos_r).as_ptr() as str)
+        self.ir.push_str(" = call ptr @malloc(i64 16)\n")
+        let s0 = self.alloc_ssa()
+        self.ir.push_str("  %")
+        self.ir.push_str(int_to_str(s0).as_ptr() as str)
+        self.ir.push_str(" = getelementptr inbounds ptr, ptr %")
+        self.ir.push_str(int_to_str(clos_r).as_ptr() as str)
+        self.ir.push_str(", i64 0\n  store ptr @")
+        self.ir.push_str(sym_s)
+        self.ir.push_str(", ptr %")
+        self.ir.push_str(int_to_str(s0).as_ptr() as str)
+        self.ir.push_str(", align 8\n")
+        let s1 = self.alloc_ssa()
+        self.ir.push_str("  %")
+        self.ir.push_str(int_to_str(s1).as_ptr() as str)
+        self.ir.push_str(" = getelementptr inbounds ptr, ptr %")
+        self.ir.push_str(int_to_str(clos_r).as_ptr() as str)
+        self.ir.push_str(", i64 1\n  store ptr %")
+        self.ir.push_str(int_to_str(env_r).as_ptr() as str)
+        self.ir.push_str(", ptr %")
+        self.ir.push_str(int_to_str(s1).as_ptr() as str)
+        self.ir.push_str(", align 8\n")
+        return clos_r
     }
 
     fn is_fn_async(self, fname: str) -> bool {
@@ -270,7 +477,11 @@ impl Codegen {
         header.push_str("source_filename = \"rad\"\n")
         if str_starts_with(self.target.as_ptr() as str, "wasm32") {
             header.push_str("target datalayout = \"e-m:e-p:32:32-p10:8:8-p20:8:8-i64:64-i128:128-n32:64-S128\"\n")
-            header.push_str("target triple = \"wasm32-unknown-unknown\"\n\n")
+            if str_contains(self.target.as_ptr() as str, "wasi") {
+                header.push_str("target triple = \"wasm32-wasi\"\n\n")
+            } else {
+                header.push_str("target triple = \"wasm32-unknown-unknown\"\n\n")
+            }
         } else {
             header.push_str("target datalayout = \"e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-f80:128-n8:16:32:64-S128\"\n")
             header.push_str("target triple = \"")
@@ -482,6 +693,17 @@ impl Codegen {
         header.push_str("define void @__rad_fstr_push_int(ptr %s, i64 %v) {\nentry:\n  %buf = alloca [32 x i8], align 1\n  %n = call i32 (ptr, i64, ptr, ...) @snprintf(ptr %buf, i64 32, ptr @.iprint_nonl_fmt, i64 %v)\n  call void @push_str(ptr %s, ptr %buf)\n  ret void\n}\n\n")
 
         header.push_str("define void @__rad_fstr_push_flt(ptr %s, double %v) {\nentry:\n  %buf = alloca [64 x i8], align 1\n  %n = call i32 (ptr, i64, ptr, ...) @snprintf(ptr %buf, i64 64, ptr @.fprint_nonl_fmt, double %v)\n  call void @push_str(ptr %s, ptr %buf)\n  ret void\n}\n\n")
+
+        if !is_wasm_target && self.debug_info {
+            header.push_str("declare ptr @llvm.frameaddress.p0(i32)\n")
+            header.push_str("@.bt_hdr = private unnamed_addr constant [25 x i8] c\"stack backtrace (radc):\\0A\\00\", align 1\n")
+            header.push_str("@.bt_fmt = private unnamed_addr constant [18 x i8] c\"  #%d: 0x%016llx\\0A\\00\", align 1\n")
+            header.push_str("define void @__rad_print_backtrace() {\nentry:\n  %hdr = getelementptr inbounds [25 x i8], ptr @.bt_hdr, i32 0, i32 0\n  call i32 (i32, ptr, ...) @dprintf(i32 2, ptr %hdr)\n  %fp0 = call ptr @llvm.frameaddress.p0(i32 0)\n  br label %loop\nloop:\n  %depth = phi i32 [ 0, %entry ], [ %ndepth, %next ]\n  %fp = phi ptr [ %fp0, %entry ], [ %next_fp, %next ]\n  %fp_i = ptrtoint ptr %fp to i64\n  %low_fp = icmp ult i64 %fp_i, 65536\n  %too_deep = icmp sge i32 %depth, 16\n  %stop = or i1 %low_fp, %too_deep\n  br i1 %stop, label %done, label %step\nstep:\n  %ret_slot = getelementptr inbounds ptr, ptr %fp, i64 1\n  %ret_addr = load ptr, ptr %ret_slot, align 8\n  %ret_i = ptrtoint ptr %ret_addr to i64\n  %ret_low = icmp ult i64 %ret_i, 4096\n  br i1 %ret_low, label %done, label %emit\nemit:\n  %fmt = getelementptr inbounds [18 x i8], ptr @.bt_fmt, i32 0, i32 0\n  call i32 (i32, ptr, ...) @dprintf(i32 2, ptr %fmt, i32 %depth, i64 %ret_i)\n  %next_fp = load ptr, ptr %fp, align 8\n  %nfp_i = ptrtoint ptr %next_fp to i64\n  %max_fp = add i64 %fp_i, 65536\n  %gt_cur = icmp ugt i64 %nfp_i, %fp_i\n  %lt_max = icmp ult i64 %nfp_i, %max_fp\n  %aligned = and i64 %nfp_i, 7\n  %is_al = icmp eq i64 %aligned, 0\n  %ok1 = and i1 %gt_cur, %lt_max\n  %ok2 = and i1 %ok1, %is_al\n  %ndepth = add i32 %depth, 1\n  br i1 %ok2, label %next, label %done\nnext:\n  br label %loop\ndone:\n  ret void\n}\n\n")
+        } else {
+            header.push_str("define void @__rad_print_backtrace() {\nentry:\n  ret void\n}\n\n")
+        }
+
+        header.push_str("define i64 @__rad_str_eq(ptr %a, ptr %b) {\nentry:\n  %same = icmp eq ptr %a, %b\n  br i1 %same, label %ret_true, label %chk_null\nchk_null:\n  %an = icmp eq ptr %a, null\n  %bn = icmp eq ptr %b, null\n  %anyn = or i1 %an, %bn\n  br i1 %anyn, label %ret_false, label %do_cmp\ndo_cmp:\n  %c = call i32 @strcmp(ptr %a, ptr %b)\n  %eq = icmp eq i32 %c, 0\n  %z = zext i1 %eq to i64\n  ret i64 %z\nret_true:\n  ret i64 1\nret_false:\n  ret i64 0\n}\n\n")
 
         header.push_str("define void @__rad_fstr_push_bool(ptr %s, i64 %b) {\nentry:\n  %c = icmp ne i64 %b, 0\n  br i1 %c, label %t, label %f\nt:\n  call void @push_str(ptr %s, ptr @.str_true)\n  ret void\nf:\n  call void @push_str(ptr %s, ptr @.str_false)\n  ret void\n}\n\n")
 
@@ -776,7 +998,7 @@ impl Codegen {
 
         if !has_user_panic {
             header.push_str("@.panic_user_fmt = private unnamed_addr constant [23 x i8] c\"rad runtime panic: %s\\0A\\00\", align 1\n")
-            header.push_str("define void @panic(ptr %msg) {\nentry:\n  call void @__rad_run_panic_hook()\n  %fmt = getelementptr inbounds [23 x i8], ptr @.panic_user_fmt, i32 0, i32 0\n  call i32 (i32, ptr, ...) @dprintf(i32 2, ptr %fmt, ptr %msg)\n  call void @exit(i32 1)\n  ret void\n}\n\n")
+            header.push_str("define void @panic(ptr %msg) {\nentry:\n  call void @__rad_run_panic_hook()\n  %fmt = getelementptr inbounds [23 x i8], ptr @.panic_user_fmt, i32 0, i32 0\n  call i32 (i32, ptr, ...) @dprintf(i32 2, ptr %fmt, ptr %msg)\n  call void @__rad_print_backtrace()\n  call void @exit(i32 1)\n  ret void\n}\n\n")
         }
 
         header.push_str("@__rad_defer_head = global ptr null, align 8\n")
@@ -796,10 +1018,10 @@ impl Codegen {
         }
 
         header.push_str("@.panic_bounds_fmt = private unnamed_addr constant [64 x i8] c\"rad runtime panic: index out of bounds: index %lld >= len %lld\\0A\\00\", align 1\n")
-        header.push_str("define void @__rad_panic_bounds(i64 %idx, i64 %len) {\nentry:\n  call void @__rad_run_panic_hook()\n  %fmt = getelementptr inbounds [64 x i8], ptr @.panic_bounds_fmt, i32 0, i32 0\n  call i32 (i32, ptr, ...) @dprintf(i32 2, ptr %fmt, i64 %idx, i64 %len)\n  call void @exit(i32 1)\n  ret void\n}\n\n")
+        header.push_str("define void @__rad_panic_bounds(i64 %idx, i64 %len) {\nentry:\n  call void @__rad_run_panic_hook()\n  %fmt = getelementptr inbounds [64 x i8], ptr @.panic_bounds_fmt, i32 0, i32 0\n  call i32 (i32, ptr, ...) @dprintf(i32 2, ptr %fmt, i64 %idx, i64 %len)\n  call void @__rad_print_backtrace()\n  call void @exit(i32 1)\n  ret void\n}\n\n")
 
         header.push_str("@.panic_div_fmt = private unnamed_addr constant [46 x i8] c\"rad runtime panic: attempt to divide by zero\\0A\\00\", align 1\n")
-        header.push_str("define void @__rad_panic_div_zero() {\nentry:\n  call void @__rad_run_panic_hook()\n  %fmt = getelementptr inbounds [46 x i8], ptr @.panic_div_fmt, i32 0, i32 0\n  call i32 (i32, ptr, ...) @dprintf(i32 2, ptr %fmt)\n  call void @exit(i32 1)\n  ret void\n}\n\n")
+        header.push_str("define void @__rad_panic_div_zero() {\nentry:\n  call void @__rad_run_panic_hook()\n  %fmt = getelementptr inbounds [46 x i8], ptr @.panic_div_fmt, i32 0, i32 0\n  call i32 (i32, ptr, ...) @dprintf(i32 2, ptr %fmt)\n  call void @__rad_print_backtrace()\n  call void @exit(i32 1)\n  ret void\n}\n\n")
 
         header.push_str("@.contract_panic_msg = private unnamed_addr constant [49 x i8] c\"rad runtime panic: contract precondition failed\\0A\\00\", align 1\n")
         header.push_str("define void @__rad_contract_violation() {\nentry:\n  call void @__rad_run_panic_hook()\n  %fmt = getelementptr inbounds [49 x i8], ptr @.contract_panic_msg, i32 0, i32 0\n  call i32 (i32, ptr, ...) @dprintf(i32 2, ptr %fmt)\n  call void @exit(i32 101)\n  ret void\n}\n\n")
@@ -822,15 +1044,15 @@ impl Codegen {
             c_fi = c_fi + 1usize
         }
         if !has_user_for_each {
-            header.push_str("define void @for_each(ptr %vec, ptr %f) {\nentry:\n  %is_null = icmp eq ptr %vec, null\n  br i1 %is_null, label %exit, label %chk_f\nchk_f:\n  %f_null = icmp eq ptr %f, null\n  br i1 %f_null, label %exit, label %load_meta\nload_meta:\n  %buf_slot = getelementptr inbounds i8, ptr %vec, i64 0\n  %buf_ptr = load ptr, ptr %buf_slot, align 8\n  %len_slot = getelementptr inbounds i8, ptr %vec, i64 16\n  %len = load i64, ptr %len_slot, align 8\n  br label %loop\nloop:\n  %i = phi i64 [ 0, %load_meta ], [ %next_i, %body ]\n  %done = icmp uge i64 %i, %len\n  br i1 %done, label %exit, label %body\nbody:\n  %item_slot = getelementptr inbounds i64, ptr %buf_ptr, i64 %i\n  %item = load i64, ptr %item_slot, align 8\n  call void %f(i64 %item)\n  %next_i = add i64 %i, 1\n  br label %loop\nexit:\n  ret void\n}\n\n")
+            header.push_str("define void @for_each(ptr %vec, ptr %f) {\nentry:\n  %is_null = icmp eq ptr %vec, null\n  br i1 %is_null, label %exit, label %chk_f\nchk_f:\n  %f_null = icmp eq ptr %f, null\n  br i1 %f_null, label %exit, label %load_meta\nload_meta:\n  %fn_slot = getelementptr inbounds ptr, ptr %f, i64 0\n  %fn_ptr = load ptr, ptr %fn_slot, align 8\n  %env_slot = getelementptr inbounds ptr, ptr %f, i64 1\n  %env_ptr = load ptr, ptr %env_slot, align 8\n  %buf_slot = getelementptr inbounds i8, ptr %vec, i64 0\n  %buf_ptr = load ptr, ptr %buf_slot, align 8\n  %len_slot = getelementptr inbounds i8, ptr %vec, i64 16\n  %len = load i64, ptr %len_slot, align 8\n  br label %loop\nloop:\n  %i = phi i64 [ 0, %load_meta ], [ %next_i, %body ]\n  %done = icmp uge i64 %i, %len\n  br i1 %done, label %exit, label %body\nbody:\n  %item_slot = getelementptr inbounds i64, ptr %buf_ptr, i64 %i\n  %item = load i64, ptr %item_slot, align 8\n  call void %fn_ptr(ptr %env_ptr, i64 %item)\n  %next_i = add i64 %i, 1\n  br label %loop\nexit:\n  ret void\n}\n\n")
             header.push_str("define void @Vec__for_each(ptr %vec, ptr %f) {\nentry:\n  call void @for_each(ptr %vec, ptr %f)\n  ret void\n}\n\n")
         }
         if !has_user_map {
-            header.push_str("define ptr @map(ptr %vec, ptr %f) {\nentry:\n  %res = call ptr @new()\n  %is_null = icmp eq ptr %vec, null\n  br i1 %is_null, label %exit, label %chk_f\nchk_f:\n  %f_null = icmp eq ptr %f, null\n  br i1 %f_null, label %exit, label %load_meta\nload_meta:\n  %buf_slot = getelementptr inbounds i8, ptr %vec, i64 0\n  %buf_ptr = load ptr, ptr %buf_slot, align 8\n  %len_slot = getelementptr inbounds i8, ptr %vec, i64 16\n  %len = load i64, ptr %len_slot, align 8\n  br label %loop\nloop:\n  %i = phi i64 [ 0, %load_meta ], [ %next_i, %body ]\n  %done = icmp uge i64 %i, %len\n  br i1 %done, label %exit, label %body\nbody:\n  %item_slot = getelementptr inbounds i64, ptr %buf_ptr, i64 %i\n  %item = load i64, ptr %item_slot, align 8\n  %mapped = call i64 %f(i64 %item)\n  call void @push(ptr %res, i64 %mapped)\n  %next_i = add i64 %i, 1\n  br label %loop\nexit:\n  ret ptr %res\n}\n\n")
+            header.push_str("define ptr @map(ptr %vec, ptr %f) {\nentry:\n  %res = call ptr @new()\n  %is_null = icmp eq ptr %vec, null\n  br i1 %is_null, label %exit, label %chk_f\nchk_f:\n  %f_null = icmp eq ptr %f, null\n  br i1 %f_null, label %exit, label %load_meta\nload_meta:\n  %fn_slot = getelementptr inbounds ptr, ptr %f, i64 0\n  %fn_ptr = load ptr, ptr %fn_slot, align 8\n  %env_slot = getelementptr inbounds ptr, ptr %f, i64 1\n  %env_ptr = load ptr, ptr %env_slot, align 8\n  %buf_slot = getelementptr inbounds i8, ptr %vec, i64 0\n  %buf_ptr = load ptr, ptr %buf_slot, align 8\n  %len_slot = getelementptr inbounds i8, ptr %vec, i64 16\n  %len = load i64, ptr %len_slot, align 8\n  br label %loop\nloop:\n  %i = phi i64 [ 0, %load_meta ], [ %next_i, %body ]\n  %done = icmp uge i64 %i, %len\n  br i1 %done, label %exit, label %body\nbody:\n  %item_slot = getelementptr inbounds i64, ptr %buf_ptr, i64 %i\n  %item = load i64, ptr %item_slot, align 8\n  %mapped = call i64 %fn_ptr(ptr %env_ptr, i64 %item)\n  call void @push(ptr %res, i64 %mapped)\n  %next_i = add i64 %i, 1\n  br label %loop\nexit:\n  ret ptr %res\n}\n\n")
             header.push_str("define ptr @Vec__map(ptr %vec, ptr %f) {\nentry:\n  %r = call ptr @map(ptr %vec, ptr %f)\n  ret ptr %r\n}\n\n")
         }
         if !has_user_filter {
-            header.push_str("define ptr @filter(ptr %vec, ptr %f) {\nentry:\n  %res = call ptr @new()\n  %is_null = icmp eq ptr %vec, null\n  br i1 %is_null, label %exit, label %chk_f\nchk_f:\n  %f_null = icmp eq ptr %f, null\n  br i1 %f_null, label %exit, label %load_meta\nload_meta:\n  %buf_slot = getelementptr inbounds i8, ptr %vec, i64 0\n  %buf_ptr = load ptr, ptr %buf_slot, align 8\n  %len_slot = getelementptr inbounds i8, ptr %vec, i64 16\n  %len = load i64, ptr %len_slot, align 8\n  br label %loop\nloop:\n  %i = phi i64 [ 0, %load_meta ], [ %next_i, %l_next ]\n  %done = icmp uge i64 %i, %len\n  br i1 %done, label %exit, label %body\nbody:\n  %item_slot = getelementptr inbounds i64, ptr %buf_ptr, i64 %i\n  %item = load i64, ptr %item_slot, align 8\n  %keep = call i64 %f(i64 %item)\n  %keep_b = icmp ne i64 %keep, 0\n  br i1 %keep_b, label %do_push, label %l_next\ndo_push:\n  call void @push(ptr %res, i64 %item)\n  br label %l_next\nl_next:\n  %next_i = add i64 %i, 1\n  br label %loop\nexit:\n  ret ptr %res\n}\n\n")
+            header.push_str("define ptr @filter(ptr %vec, ptr %f) {\nentry:\n  %res = call ptr @new()\n  %is_null = icmp eq ptr %vec, null\n  br i1 %is_null, label %exit, label %chk_f\nchk_f:\n  %f_null = icmp eq ptr %f, null\n  br i1 %f_null, label %exit, label %load_meta\nload_meta:\n  %fn_slot = getelementptr inbounds ptr, ptr %f, i64 0\n  %fn_ptr = load ptr, ptr %fn_slot, align 8\n  %env_slot = getelementptr inbounds ptr, ptr %f, i64 1\n  %env_ptr = load ptr, ptr %env_slot, align 8\n  %buf_slot = getelementptr inbounds i8, ptr %vec, i64 0\n  %buf_ptr = load ptr, ptr %buf_slot, align 8\n  %len_slot = getelementptr inbounds i8, ptr %vec, i64 16\n  %len = load i64, ptr %len_slot, align 8\n  br label %loop\nloop:\n  %i = phi i64 [ 0, %load_meta ], [ %next_i, %l_next ]\n  %done = icmp uge i64 %i, %len\n  br i1 %done, label %exit, label %body\nbody:\n  %item_slot = getelementptr inbounds i64, ptr %buf_ptr, i64 %i\n  %item = load i64, ptr %item_slot, align 8\n  %keep = call i64 %fn_ptr(ptr %env_ptr, i64 %item)\n  %keep_b = icmp ne i64 %keep, 0\n  br i1 %keep_b, label %do_push, label %l_next\ndo_push:\n  call void @push(ptr %res, i64 %item)\n  br label %l_next\nl_next:\n  %next_i = add i64 %i, 1\n  br label %loop\nexit:\n  ret ptr %res\n}\n\n")
             header.push_str("define ptr @Vec__filter(ptr %vec, ptr %f) {\nentry:\n  %r = call ptr @filter(ptr %vec, ptr %f)\n  ret ptr %r\n}\n\n")
         }
 
@@ -915,13 +1137,37 @@ impl Codegen {
             self.scope_var_names = Vec.new()
             self.scope_var_types = Vec.new()
             self.scope_var_ir_names = Vec.new()
+            self.fn_captured_vars = Vec.new()
+
+            var cap_scan_i = 0usize
+            while cap_scan_i < func.body.len {
+                self.collect_fn_lambda_captures_stmt(func.body.ptr[cap_scan_i])
+                cap_scan_i = cap_scan_i + 1usize
+            }
 
             if str_starts_with(fname, "__rad_lambda_") && self.is_lambda_capturing(f_idx) {
                 let caps = self.get_lambda_caps(f_idx)
+                var cap_tys = Vec.new()
+                var cm_i = 0usize
+                while cm_i < self.closure_metas.len {
+                    if self.closure_metas.ptr[cm_i].fn_idx == f_idx {
+                        cap_tys = self.closure_metas.ptr[cm_i].cap_types
+                        break
+                    }
+                    cm_i = cm_i + 1usize
+                }
                 var ci = 0usize
                 while ci < caps.len {
                     let cname = caps.ptr[ci].as_ptr() as str
+                    var cty: str = "i64"
+                    if ci < cap_tys.len {
+                        let t_s = cap_tys.ptr[ci].as_ptr() as str
+                        if str_len(t_s) > 0usize { cty = t_s }
+                    }
                     self.allocated_vars.push(String.from_str(cname))
+                    self.scope_var_names.push(String.from_str(cname))
+                    self.scope_var_types.push(String.from_str(cty))
+                    self.scope_var_ir_names.push(String.from_str(cname))
                     let gep_reg = self.alloc_ssa()
                     self.fn_allocas.push_str("  %")
                     self.fn_allocas.push_str(int_to_str(gep_reg).as_ptr() as str)
@@ -966,9 +1212,13 @@ impl Codegen {
 
                     self.fn_allocas.push_str("  %")
                     self.fn_allocas.push_str(pname)
-                    self.fn_allocas.push_str(".addr = alloca ")
-                    self.fn_allocas.push_str(llvm_ty)
-                    self.fn_allocas.push_str(", align 8\n")
+                    if !is_wasm_target && self.is_var_captured_in_fn(pname) {
+                        self.fn_allocas.push_str(".addr = call ptr @malloc(i64 8)\n")
+                    } else {
+                        self.fn_allocas.push_str(".addr = alloca ")
+                        self.fn_allocas.push_str(llvm_ty)
+                        self.fn_allocas.push_str(", align 8\n")
+                    }
 
                     self.fn_allocas.push_str("  store ")
                     self.fn_allocas.push_str(llvm_ty)
@@ -1139,11 +1389,14 @@ impl Codegen {
                     while cur < ir_len {
                         if ir_p[cur] == 10u8 { // '\n'
                             var has_call = false
+                            var already_dbg = false
                             var scan = line_start
                             while scan + 4usize <= cur {
                                 if ir_p[scan] == 99u8 && ir_p[scan + 1usize] == 97u8 && ir_p[scan + 2usize] == 108u8 && ir_p[scan + 3usize] == 108u8 && ir_p[scan + 4usize] == 32u8 {
                                     has_call = true
-                                    break
+                                }
+                                if ir_p[scan] == 33u8 && ir_p[scan + 1usize] == 100u8 && ir_p[scan + 2usize] == 98u8 && ir_p[scan + 3usize] == 103u8 {
+                                    already_dbg = true
                                 }
                                 scan = scan + 1usize
                             }
@@ -1152,7 +1405,7 @@ impl Codegen {
                                 fn_ir.push_byte(ir_p[b])
                                 b = b + 1usize
                             }
-                            if has_call {
+                            if has_call && !already_dbg {
                                 fn_ir.push_str(tag.as_ptr() as str)
                             }
                             fn_ir.push_byte(10u8) // '\n'
@@ -1312,6 +1565,9 @@ impl Codegen {
         if str_table.len() > 0usize {
             full_module.push_str(str_table.as_ptr() as str)
         }
+        if self.closure_adapter_ir.len() > 0usize {
+            full_module.push_str(self.closure_adapter_ir.as_ptr() as str)
+        }
         if fn_ir.len() > 0usize {
             full_module.push_str(fn_ir.as_ptr() as str)
         }
@@ -1331,6 +1587,21 @@ impl Codegen {
             full_module.push_str("\", directory: \".\")\n")
             full_module.push_str("!4 = !DISubroutineType(types: !5)\n")
             full_module.push_str("!5 = !{null}\n")
+            var sfi = 0usize
+            while sfi < self.parser.source_files.len {
+                let sf_path = self.parser.source_files.ptr[sfi].file_path.as_ptr() as str
+                let sf_id = 10 + (sfi as i32)
+                full_module.push_str("!")
+                full_module.push_str(int_to_str(sf_id).as_ptr() as str)
+                full_module.push_str(" = !DIFile(filename: \"")
+                if str_len(sf_path) > 0usize {
+                    full_module.push_str(sf_path)
+                } else {
+                    full_module.push_str(dbg_file)
+                }
+                full_module.push_str("\", directory: \".\")\n")
+                sfi = sfi + 1usize
+            }
 
             var dfi = 0usize
             while dfi < self.parser.functions.len {
@@ -1342,6 +1613,11 @@ impl Codegen {
                     }
                     let sub_id = 1000 + (dfi as i32) * 2
                     let loc_id = sub_id + 1
+                    var file_ref_id = 3
+                    if dfn.source_id < self.parser.source_files.len {
+                        file_ref_id = 10 + (dfn.source_id as i32)
+                    }
+                    let file_ref_s = int_to_str(file_ref_id)
                     var f_line = dfn.fn_line
                     if f_line <= 0i64 { f_line = 1i64 }
                     let f_line_s = i64_to_str(f_line)
@@ -1349,7 +1625,11 @@ impl Codegen {
                     full_module.push_str(int_to_str(sub_id).as_ptr() as str)
                     full_module.push_str(" = distinct !DISubprogram(name: \"")
                     full_module.push_str(dfname)
-                    full_module.push_str("\", scope: !3, file: !3, line: ")
+                    full_module.push_str("\", scope: !")
+                    full_module.push_str(file_ref_s.as_ptr() as str)
+                    full_module.push_str(", file: !")
+                    full_module.push_str(file_ref_s.as_ptr() as str)
+                    full_module.push_str(", line: ")
                     full_module.push_str(f_line_s.as_ptr() as str)
                     full_module.push_str(", type: !4, scopeLine: ")
                     full_module.push_str(f_line_s.as_ptr() as str)

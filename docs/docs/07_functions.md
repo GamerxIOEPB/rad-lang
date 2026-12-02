@@ -264,14 +264,18 @@ println(double(21)); // 42
 println(add(10, 32)); // 42
 ```
 
-### Capturing Closures (Fat Function Values)
-Closures that capture variables from outer lexical scopes are represented as `{ fn_ptr, env_ptr }` fat pairs, allowing passing stateful callbacks cleanly to higher-order functions:
+### Capturing Closures (Escaping Heap Environments & Combinators)
+Closures that capture variables from outer lexical scopes are represented as `{ fn_ptr, env_ptr }` fat pairs with heap-backed capture cells, allowing both in-place mutation (`var counter = 0`) and escaping closure returns (`fn make_adder(k: i64) -> closure(i64) -> i64`). All `Vec`, `Option`, `Result`, and `RangeIter` combinators (`map`, `filter`, `for_each`, `reduce`, `fold`, `any`, `all`) accept both capturing closures and plain `fn(...)` pointers seamlessly:
 
 ```rad
-var base = 100;
-let add_base = |x: i64| base + x;
+fn make_adder(k: i64) -> closure(i64) -> i64 {
+    return |x| x + k
+}
 
-println(add_base(25)); // 125
+var base = 100
+let add_base = |x: i64| base + x
+println(add_base(25)) // 125
+println(make_adder(10)(5)) // 15
 ```
 
 ---

@@ -1,0 +1,177 @@
+// ==============================================================================
+// rad-crdt — Zero-Dependency Pure-Rad Conflict-Free Replicated Data Types
+// ==============================================================================
+
+fn crdt_str_eq(a: str, b: str) -> bool {
+    let pa = a as *raw u8
+    let pb = b as *raw u8
+    var i: usize = 0usize
+    while true {
+        if pa[i] != pb[i] { return false }
+        if pa[i] == 0u8 { return true }
+        i += 1usize
+    }
+    return true
+}
+
+pub struct GCounter {
+    pub nodes: Vec<String>,
+    pub counts: Vec<i64>,
+}
+
+impl GCounter {
+    pub fn new() -> GCounter {
+        return GCounter { nodes: Vec.new(), counts: Vec.new() }
+    }
+
+    pub fn inc(var self, node: str, delta: i64) {
+        if delta <= 0i64 { return }
+        for i in 0usize..self.nodes.len {
+            if crdt_str_eq(self.nodes.ptr[i].as_ptr() as str, node) {
+                self.counts.ptr[i] += delta
+                return
+            }
+        }
+        self.nodes.push(String.from_str(node))
+        self.counts.push(delta)
+    }
+
+    pub fn value(self) -> i64 {
+        var total: i64 = 0i64
+        for i in 0usize..self.counts.len { total += self.counts.ptr[i] }
+        return total
+    }
+
+    pub fn merge(var self, other: GCounter) {
+        for j in 0usize..other.nodes.len {
+            let onode = other.nodes.ptr[j].as_ptr() as str
+            let ocnt = other.counts.ptr[j]
+            var found = false
+            for i in 0usize..self.nodes.len {
+                if crdt_str_eq(self.nodes.ptr[i].as_ptr() as str, onode) {
+                    if ocnt > self.counts.ptr[i] { self.counts.ptr[i] = ocnt }
+                    found = true
+                    break
+                }
+            }
+            if !found {
+                self.nodes.push(String.from_str(onode))
+                self.counts.push(ocnt)
+            }
+        }
+    }
+
+    pub fn drop(var self) { self.nodes.drop(); self.counts.drop() }
+}
+
+pub struct PNCounter {
+    pub pos: GCounter,
+    pub neg: GCounter,
+}
+
+impl PNCounter {
+    pub fn new() -> PNCounter {
+        return PNCounter { pos: GCounter::new(), neg: GCounter::new() }
+    }
+
+    pub fn inc(var self, node: str, delta: i64) { self.pos.inc(node, delta) }
+    pub fn dec(var self, node: str, delta: i64) { self.neg.inc(node, delta) }
+    pub fn value(self) -> i64 { return self.pos.value() - self.neg.value() }
+
+    pub fn merge(var self, other: PNCounter) {
+        self.pos.merge(other.pos)
+        self.neg.merge(other.neg)
+    }
+
+    pub fn drop(var self) { self.pos.drop(); self.neg.drop() }
+}
+
+pub struct LWWRegister {
+    pub val: String,
+    pub ts: i64,
+    pub node: String,
+}
+
+impl LWWRegister {
+    pub fn new(initial: str, ts: i64, node: str) -> LWWRegister {
+        return LWWRegister { val: String.from_str(initial), ts: ts, node: String.from_str(node) }
+    }
+
+    pub fn set(var self, val: str, ts: i64, node: str) {
+        if ts > self.ts || (ts == self.ts && !crdt_str_eq(node, self.node.as_ptr() as str)) {
+            self.val = String.from_str(val)
+            self.ts = ts
+            self.node = String.from_str(node)
+        }
+    }
+
+    pub fn get(self) -> String { return String.from_str(self.val.as_ptr() as str) }
+
+    pub fn merge(var self, other: LWWRegister) {
+        if other.ts > self.ts {
+            self.val = String.from_str(other.val.as_ptr() as str)
+            self.ts = other.ts
+            self.node = String.from_str(other.node.as_ptr() as str)
+        }
+    }
+}
+
+pub struct ORSet {
+    pub elems: Vec<String>,
+    pub tags: Vec<String>,
+    pub tombstones: Vec<String>,
+}
+
+impl ORSet {
+    pub fn new() -> ORSet {
+        return ORSet { elems: Vec.new(), tags: Vec.new(), tombstones: Vec.new() }
+    }
+
+    fn is_tombstoned(self, tag: str) -> bool {
+        for i in 0usize..self.tombstones.len {
+            if crdt_str_eq(self.tombstones.ptr[i].as_ptr() as str, tag) { return true }
+        }
+        return false
+    }
+
+    pub fn add(var self, elem: str, unique_tag: str) {
+        if self.is_tombstoned(unique_tag) { return }
+        for i in 0usize..self.tags.len {
+            if crdt_str_eq(self.tags.ptr[i].as_ptr() as str, unique_tag) { return }
+        }
+        self.elems.push(String.from_str(elem))
+        self.tags.push(String.from_str(unique_tag))
+    }
+
+    pub fn remove(var self, elem: str) {
+        for i in 0usize..self.elems.len {
+            if crdt_str_eq(self.elems.ptr[i].as_ptr() as str, elem) {
+                let t = self.tags.ptr[i].as_ptr() as str
+                if !self.is_tombstoned(t) {
+                    self.tombstones.push(String.from_str(t))
+                }
+            }
+        }
+    }
+
+    pub fn contains(self, elem: str) -> bool {
+        for i in 0usize..self.elems.len {
+            if crdt_str_eq(self.elems.ptr[i].as_ptr() as str, elem) {
+                if !self.is_tombstoned(self.tags.ptr[i].as_ptr() as str) { return true }
+            }
+        }
+        return false
+    }
+
+    pub fn merge(var self, other: ORSet) {
+        for i in 0usize..other.tombstones.len {
+            let t = other.tombstones.ptr[i].as_ptr() as str
+            if !self.is_tombstoned(t) { self.tombstones.push(String.from_str(t)) }
+        }
+        for i in 0usize..other.elems.len {
+            self.add(other.elems.ptr[i].as_ptr() as str, other.tags.ptr[i].as_ptr() as str)
+        }
+    }
+
+    pub fn drop(var self) { self.elems.drop(); self.tags.drop(); self.tombstones.drop() }
+}

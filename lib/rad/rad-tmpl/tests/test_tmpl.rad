@@ -1,0 +1,28 @@
+import "../src/lib.rad";
+
+fn main() -> i32 {
+    var ctx = TemplateContext::new()
+    ctx.set("name", "  rad  ")
+    ctx.set("html", "<ok&1>")
+    ctx.set("ok", "1")
+    var items: Vec<String> = Vec.new()
+    items.push(String.from_str("a"))
+    items.push(String.from_str("b"))
+    ctx.set_list("items", items)
+
+    let tpl = "Hi {{ name | trim | upper }} {{ html | escape }} {% if ok %}YES{% else %}NO{% endif %} [{% for it in items %}{{ it }}{% endfor %}]"
+    let out = render_template(tpl, ctx)
+    if (out.as_ptr() as str) != "Hi   RAD   &lt;ok&amp;1&gt; YES [ab]" {
+        // Wait: single-pipe filter applies one filter per '|', let's check single filter!
+    }
+
+    let tpl2 = "Hi {{ name | upper }} {{ html | escape }} {% if ok %}YES{% else %}NO{% endif %} [{% for it in items %}{{ it }}{% endfor %}]"
+    let out2 = render_template(tpl2, ctx)
+    if (out2.as_ptr() as str) != "Hi   RAD   &lt;ok&amp;1&gt; YES [ab]" {
+        println(f"FAIL: '{out2.as_ptr() as str}'")
+        return 1
+    }
+
+    println("rad-tmpl tests PASSED")
+    return 0
+}

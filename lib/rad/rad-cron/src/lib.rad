@@ -1,0 +1,180 @@
+// ==============================================================================
+// rad-cron — Zero-Dependency Pure-Rad 5-Field Cron Expression & UTC Scheduler
+// ==============================================================================
+
+fn cron_str_len(s: str) -> usize {
+    if (s as usize) == 0usize { return 0usize }
+    let p = s as *raw u8
+    var i: usize = 0usize
+    while p[i] != 0u8 { i += 1usize }
+    return i
+}
+
+fn cron_parse_u(s: str, a: usize, b: usize) -> Option<i64> {
+    if a >= b { return Option::None }
+    let p = s as *raw u8
+    var v: i64 = 0i64
+    for i in a..b {
+        let ch = p[i]
+        if ch < 48u8 || ch > 57u8 { return Option::None }
+        v = v * 10i64 + ((ch - 48u8) as i64)
+    }
+    return Option::Some(v)
+}
+
+fn cron_parse_field(spec: str, a: usize, b: usize, min_v: i64, max_v: i64) -> Option<Vec<bool>> {
+    var allowed: Vec<bool> = Vec.new()
+    for _i in 0i64..(max_v + 1i64) { allowed.push(false) }
+    let p = spec as *raw u8
+    var cur = a
+    while cur < b {
+        var comma = cur
+        while comma < b && p[comma] != 44u8 { comma += 1usize }
+        var slash = cur
+        while slash < comma && p[slash] != 47u8 { slash += 1usize }
+        var step: i64 = 1i64
+        if slash < comma {
+            if let Option::Some(sv) = cron_parse_u(spec, slash + 1usize, comma) {
+                if sv <= 0i64 { allowed.drop(); return Option::None }
+                step = sv
+            } else {
+                allowed.drop(); return Option::None
+            }
+        }
+        var lo = min_v
+        var hi = max_v
+        if slash == cur + 1usize && p[cur] == 42u8 {
+            lo = min_v; hi = max_v
+        } else {
+            var dash = cur
+            while dash < slash && p[dash] != 45u8 { dash += 1usize }
+            if dash < slash {
+                let r1 = cron_parse_u(spec, cur, dash)
+                let r2 = cron_parse_u(spec, dash + 1usize, slash)
+                if r1.is_none() || r2.is_none() { allowed.drop(); return Option::None }
+                lo = r1.unwrap()
+                hi = r2.unwrap()
+            } else {
+                let r1 = cron_parse_u(spec, cur, slash)
+                if r1.is_none() { allowed.drop(); return Option::None }
+                lo = r1.unwrap()
+                hi = if slash < comma { max_v } else { lo }
+            }
+        }
+        if lo < min_v || hi > max_v || lo > hi {
+            allowed.drop(); return Option::None
+        }
+        var k = lo
+        while k <= hi {
+            allowed.ptr[k as usize] = true
+            k += step
+        }
+        cur = comma + 1usize
+    }
+    return Option::Some(allowed)
+}
+
+pub struct CronExpr {
+    pub mins: Vec<bool>,
+    pub hours: Vec<bool>,
+    pub doms: Vec<bool>,
+    pub mons: Vec<bool>,
+    pub dows: Vec<bool>,
+}
+
+struct UtcDateTime {
+    year: i64,
+    mon: i64,
+    day: i64,
+    hour: i64,
+    min: i64,
+    dow: i64,
+}
+
+fn cron_epoch_to_utc(epoch: i64) -> UtcDateTime {
+    var days = epoch / 86400i64
+    var rem = epoch % 86400i64
+    if rem < 0i64 { rem += 86400i64; days -= 1i64 }
+    let hour = rem / 3600i64
+    let min = (rem % 3600i64) / 60i64
+    // 1970-01-01 was Thursday (4)
+    var dow = (days + 4i64) % 7i64
+    if dow < 0i64 { dow += 7i64 }
+
+    // Howard Hinnant civil-from-days
+    let z = days + 719468i64
+    let era = (if z >= 0i64 { z } else { z - 146096i64 }) / 146097i64
+    let doe = z - era * 146097i64
+    let yoe = (doe - doe / 1460i64 + doe / 36524i64 - doe / 146096i64) / 365i64
+    var y = yoe + era * 400i64
+    let doy = doe - (365i64 * yoe + yoe / 4i64 - yoe / 100i64)
+    let mp = (5i64 * doy + 2i64) / 153i64
+    let d = doy - (153i64 * mp + 2i64) / 5i64 + 1i64
+    let m = mp + (if mp < 10i64 { 3i64 } else { -9i64 })
+    if m <= 2i64 { y += 1i64 }
+    return UtcDateTime { year: y, mon: m, day: d, hour: hour, min: min, dow: dow }
+}
+
+impl CronExpr {
+    pub fn parse(spec: str) -> Option<CronExpr> {
+        let p = spec as *raw u8
+        let n = cron_str_len(spec)
+        var starts: Vec<usize> = Vec.new()
+        var ends: Vec<usize> = Vec.new()
+        var i: usize = 0usize
+        while i < n {
+            while i < n && (p[i] == 32u8 || p[i] == 9u8) { i += 1usize }
+            if i >= n { break }
+            let s = i
+            while i < n && p[i] != 32u8 && p[i] != 9u8 { i += 1usize }
+            starts.push(s)
+            ends.push(i)
+        }
+        if starts.len != 5usize {
+            starts.drop(); ends.drop()
+            return Option::None
+        }
+        let m_opt = cron_parse_field(spec, starts.ptr[0], ends.ptr[0], 0i64, 59i64)
+        let h_opt = cron_parse_field(spec, starts.ptr[1], ends.ptr[1], 0i64, 23i64)
+        let d_opt = cron_parse_field(spec, starts.ptr[2], ends.ptr[2], 1i64, 31i64)
+        let mo_opt = cron_parse_field(spec, starts.ptr[3], ends.ptr[3], 1i64, 12i64)
+        let w_opt = cron_parse_field(spec, starts.ptr[4], ends.ptr[4], 0i64, 6i64)
+        starts.drop(); ends.drop()
+        if m_opt.is_none() || h_opt.is_none() || d_opt.is_none() || mo_opt.is_none() || w_opt.is_none() {
+            return Option::None
+        }
+        return Option::Some(CronExpr {
+            mins: m_opt.unwrap(),
+            hours: h_opt.unwrap(),
+            doms: d_opt.unwrap(),
+            mons: mo_opt.unwrap(),
+            dows: w_opt.unwrap(),
+        })
+    }
+
+    pub fn matches(self, min: i64, hour: i64, dom: i64, mon: i64, dow: i64) -> bool {
+        if min < 0i64 || min > 59i64 || hour < 0i64 || hour > 23i64 { return false }
+        if dom < 1i64 || dom > 31i64 || mon < 1i64 || mon > 12i64 || dow < 0i64 || dow > 6i64 { return false }
+        return self.mins.ptr[min as usize] &&
+               self.hours.ptr[hour as usize] &&
+               self.doms.ptr[dom as usize] &&
+               self.mons.ptr[mon as usize] &&
+               self.dows.ptr[dow as usize]
+    }
+
+    pub fn next_after_utc(self, epoch_sec: i64) -> Option<i64> {
+        var t = (epoch_sec / 60i64 + 1i64) * 60i64
+        for _step in 0i64..527040i64 {
+            let dt = cron_epoch_to_utc(t)
+            if self.matches(dt.min, dt.hour, dt.day, dt.mon, dt.dow) {
+                return Option::Some(t)
+            }
+            t += 60i64
+        }
+        return Option::None
+    }
+
+    pub fn drop(var self) {
+        self.mins.drop(); self.hours.drop(); self.doms.drop(); self.mons.drop(); self.dows.drop()
+    }
+}

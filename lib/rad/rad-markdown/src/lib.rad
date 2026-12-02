@@ -1,0 +1,196 @@
+// ==============================================================================
+// rad-markdown — Zero-Dependency Pure-Rad Markdown Parser & Renderers
+// ==============================================================================
+
+fn md_str_len(s: str) -> usize {
+    if (s as usize) == 0usize { return 0usize }
+    let p = s as *raw u8
+    var i: usize = 0usize
+    while p[i] != 0u8 { i += 1usize }
+    return i
+}
+
+fn md_push_escaped(var out: String, s: str, start: usize, end: usize) {
+    let p = s as *raw u8
+    var i = start
+    while i < end {
+        let ch = p[i]
+        if ch == 60u8 { out.push_str("&lt;") }
+        else if ch == 62u8 { out.push_str("&gt;") }
+        else if ch == 38u8 { out.push_str("&amp;") }
+        else { out.push_byte(ch) }
+        i += 1usize
+    }
+}
+
+fn md_render_inline_html(var out: String, s: str, start: usize, end: usize) {
+    let p = s as *raw u8
+    var i = start
+    while i < end {
+        if i + 1usize < end && p[i] == 42u8 && p[i + 1usize] == 42u8 { // **bold**
+            var j = i + 2usize
+            var found = false
+            while j + 1usize < end {
+                if p[j] == 42u8 && p[j + 1usize] == 42u8 { found = true; break }
+                j += 1usize
+            }
+            if found {
+                out.push_str("<strong>")
+                md_push_escaped(out, s, i + 2usize, j)
+                out.push_str("</strong>")
+                i = j + 2usize
+                continue
+            }
+        }
+        if p[i] == 96u8 { // `code`
+            var j = i + 1usize
+            var found = false
+            while j < end {
+                if p[j] == 96u8 { found = true; break }
+                j += 1usize
+            }
+            if found {
+                out.push_str("<code>")
+                md_push_escaped(out, s, i + 1usize, j)
+                out.push_str("</code>")
+                i = j + 1usize
+                continue
+            }
+        }
+        if p[i] == 91u8 { // [text](url)
+            var rb = i + 1usize
+            while rb < end && p[rb] != 93u8 { rb += 1usize }
+            if rb + 2usize < end && p[rb] == 93u8 && p[rb + 1usize] == 40u8 {
+                var rp = rb + 2usize
+                while rp < end && p[rp] != 41u8 { rp += 1usize }
+                if rp < end && p[rp] == 41u8 {
+                    out.push_str("<a href=\"")
+                    md_push_escaped(out, s, rb + 2usize, rp)
+                    out.push_str("\">")
+                    md_push_escaped(out, s, i + 1usize, rb)
+                    out.push_str("</a>")
+                    i = rp + 1usize
+                    continue
+                }
+            }
+        }
+        md_push_escaped(out, s, i, i + 1usize)
+        i += 1usize
+    }
+}
+
+pub fn render_html(md: str) -> String {
+    let p = md as *raw u8
+    let n = md_str_len(md)
+    var out = String.new()
+    var pos: usize = 0usize
+    var in_code = false
+    var in_list = false
+
+    while pos < n {
+        var line_end = pos
+        while line_end < n && p[line_end] != 10u8 { line_end += 1usize }
+        var eff_end = line_end
+        if eff_end > pos && p[eff_end - 1usize] == 13u8 { eff_end -= 1usize }
+
+        // Fenced code block ```
+        if pos + 3usize <= eff_end && p[pos] == 96u8 && p[pos + 1usize] == 96u8 && p[pos + 2usize] == 96u8 {
+            if in_list { out.push_str("</ul>\n"); in_list = false }
+            if !in_code {
+                out.push_str("<pre><code>")
+                in_code = true
+            } else {
+                out.push_str("</code></pre>\n")
+                in_code = false
+            }
+            pos = line_end + 1usize
+            continue
+        }
+
+        if in_code {
+            md_push_escaped(out, md, pos, eff_end)
+            out.push_byte(10u8)
+            pos = line_end + 1usize
+            continue
+        }
+
+        if pos == eff_end {
+            if in_list { out.push_str("</ul>\n"); in_list = false }
+            pos = line_end + 1usize
+            continue
+        }
+
+        // Heading # / ## / ###
+        if p[pos] == 35u8 {
+            if in_list { out.push_str("</ul>\n"); in_list = false }
+            var h: usize = 0usize
+            while pos + h < eff_end && p[pos + h] == 35u8 && h < 6usize { h += 1usize }
+            var txt_s = pos + h
+            while txt_s < eff_end && p[txt_s] == 32u8 { txt_s += 1usize }
+            out.push_str("<h")
+            out.push_byte((48usize + h) as u8)
+            out.push_str(">")
+            md_render_inline_html(out, md, txt_s, eff_end)
+            out.push_str("</h")
+            out.push_byte((48usize + h) as u8)
+            out.push_str(">\n")
+            pos = line_end + 1usize
+            continue
+        }
+
+        // Unordered list - item
+        if pos + 2usize <= eff_end && (p[pos] == 45u8 || p[pos] == 42u8) && p[pos + 1usize] == 32u8 {
+            if !in_list { out.push_str("<ul>\n"); in_list = true }
+            out.push_str("<li>")
+            md_render_inline_html(out, md, pos + 2usize, eff_end)
+            out.push_str("</li>\n")
+            pos = line_end + 1usize
+            continue
+        }
+
+        // Blockquote > text
+        if pos + 2usize <= eff_end && p[pos] == 62u8 && p[pos + 1usize] == 32u8 {
+            if in_list { out.push_str("</ul>\n"); in_list = false }
+            out.push_str("<blockquote>")
+            md_render_inline_html(out, md, pos + 2usize, eff_end)
+            out.push_str("</blockquote>\n")
+            pos = line_end + 1usize
+            continue
+        }
+
+        if in_list { out.push_str("</ul>\n"); in_list = false }
+        out.push_str("<p>")
+        md_render_inline_html(out, md, pos, eff_end)
+        out.push_str("</p>\n")
+        pos = line_end + 1usize
+    }
+
+    if in_list { out.push_str("</ul>\n") }
+    if in_code { out.push_str("</code></pre>\n") }
+    return out
+}
+
+pub fn render_ansi(md: str) -> String {
+    let p = md as *raw u8
+    let n = md_str_len(md)
+    var out = String.new()
+    var pos: usize = 0usize
+    while pos < n {
+        var line_end = pos
+        while line_end < n && p[line_end] != 10u8 { line_end += 1usize }
+        if pos < line_end && p[pos] == 35u8 {
+            var h: usize = 0usize
+            while pos + h < line_end && p[pos + h] == 35u8 { h += 1usize }
+            var ts = pos + h
+            while ts < line_end && p[ts] == 32u8 { ts += 1usize }
+            out.push_str("\x1b[1;36m")
+            for k in ts..line_end { out.push_byte(p[k]) }
+            out.push_str("\x1b[0m\n")
+        } else {
+            for k in pos..line_end { out.push_byte(p[k]) }
+            out.push_byte(10u8)
+        }
+        pos = line_end + 1usize
+    }
+    return out
+}

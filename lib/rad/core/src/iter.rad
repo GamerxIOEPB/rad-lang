@@ -58,7 +58,7 @@ impl RangeIter {
         return total
     }
 
-    pub fn fold(var self, init: i64, f: fn(i64, i64) -> i64) -> i64 {
+    pub fn fold(var self, init: i64, f: closure(i64, i64) -> i64) -> i64 {
         var acc = init
         while self.has_next() {
             acc = f(acc, self.current)
@@ -67,14 +67,14 @@ impl RangeIter {
         return acc
     }
 
-    pub fn for_each(var self, f: fn(i64)) {
+    pub fn for_each(var self, f: closure(i64)) {
         while self.has_next() {
             f(self.current)
             self.current = self.current + self.step
         }
     }
 
-    pub fn any(var self, pred: fn(i64) -> bool) -> bool {
+    pub fn any(var self, pred: closure(i64) -> bool) -> bool {
         while self.has_next() {
             if pred(self.current) {
                 return true
@@ -84,7 +84,7 @@ impl RangeIter {
         return false
     }
 
-    pub fn all(var self, pred: fn(i64) -> bool) -> bool {
+    pub fn all(var self, pred: closure(i64) -> bool) -> bool {
         while self.has_next() {
             if !pred(self.current) {
                 return false
@@ -94,7 +94,7 @@ impl RangeIter {
         return true
     }
 
-    pub fn find(var self, pred: fn(i64) -> bool) -> Option<i64> {
+    pub fn find(var self, pred: closure(i64) -> bool) -> Option<i64> {
         while self.has_next() {
             if pred(self.current) {
                 let v = self.current
@@ -106,7 +106,7 @@ impl RangeIter {
         return Option.None
     }
 
-    pub fn count_where(var self, pred: fn(i64) -> bool) -> i64 {
+    pub fn count_where(var self, pred: closure(i64) -> bool) -> i64 {
         var c = 0i64
         while self.has_next() {
             if pred(self.current) {

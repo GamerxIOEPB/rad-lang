@@ -63,6 +63,63 @@ fn main() -> i32 {
         return 1
     }
 
+    println("2. Testing WASI preview1 fd_write + proc_exit in WasmVm...")
+    // Hand-assembled WASI preview1 module:
+    // Type 0: (i32, i32, i32, i32) -> i32  [fd_write]
+    // Type 1: (i32) -> ()                  [proc_exit]
+    // Type 2: () -> ()                     [_start]
+    // Import 0: ("wasi_snapshot_preview1", "fd_write") -> type 0
+    // Import 1: ("wasi_snapshot_preview1", "proc_exit") -> type 1
+    // Memory: min=1 page
+    // Data at 16: "HiWASI\n" (7 bytes); at 0: iovec{ptr=16, len=7}
+    // Func 2 (_start):
+    //   i32.const 1, i32.const 0, i32.const 1, i32.const 32, call 0 (fd_write), drop
+    //   i32.const 42, call 1 (proc_exit), end
+    let wasi_raw = [
+        0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00,
+        // Type section (id=1, size=16): 3 types
+        0x01, 16, 3,
+          0x60, 4, 0x7f, 0x7f, 0x7f, 0x7f, 1, 0x7f,
+          0x60, 1, 0x7f, 0,
+          0x60, 0, 0,
+        // Import section (id=2, size=70): 2 imports from "wasi_snapshot_preview1"
+        0x02, 70, 2,
+          22, 119,97,115,105,95,115,110,97,112,115,104,111,116,95,112,114,101,118,105,101,119,49, 8, 102,100,95,119,114,105,116,101, 0x00, 0,
+          22, 119,97,115,105,95,115,110,97,112,115,104,111,116,95,112,114,101,118,105,101,119,49, 9, 112,114,111,99,95,101,120,105,116, 0x00, 1,
+        // Function section (id=3, size=2): 1 func -> type 2
+        0x03, 2, 1, 2,
+        // Memory section (id=5, size=3): 1 mem min=1
+        0x05, 3, 1, 0, 1,
+        // Export section (id=7, size=10): "_start" -> func 2
+        0x07, 10, 1, 6, 95,115,116,97,114,116, 0x00, 2,
+        // Code section (id=10, size=19): body 0 size=17
+        0x0a, 19, 1,
+          17, 0,
+            0x41, 1, 0x41, 0, 0x41, 1, 0x41, 32, 0x10, 0, 0x1a,
+            0x41, 42, 0x10, 1,
+          0x0b,
+        // Data section (id=11, size=26): 2 segs
+        0x0b, 26, 2,
+          0, 0x41, 0, 0x0b, 8, 16, 0, 0, 0, 7, 0, 0, 0,
+          0, 0x41, 16, 0x0b, 7, 72, 105, 87, 65, 83, 73, 10
+    ]
+    var wbytes: Vec<u8> = Vec.new()
+    for i in 0usize..wasi_raw.len { wbytes.push(wasi_raw[i] as u8) }
+    let wmod = WasmModule::decode(wbytes)
+    if let Option::Some(wm) = wmod {
+        var wvm = WasmVm::instantiate(wm)
+        let _r = wvm.call("_start", Vec.new())
+        let out = wvm.get_stdout()
+        let op = out.as_ptr() as *raw u8
+        if out.len() != 7usize || op[0] != 72u8 || op[1] != 105u8 || op[6] != 10u8 || !wvm.has_exited || wvm.exit_code != 42i32 {
+            println(f"FAIL: WASI stdout='{out.as_ptr() as str}' exit={wvm.exit_code}")
+            return 1
+        }
+    } else {
+        println("FAIL: WASI module decode failed")
+        return 1
+    }
+
     println("rad-wasm tests PASSED")
     return 0
 }

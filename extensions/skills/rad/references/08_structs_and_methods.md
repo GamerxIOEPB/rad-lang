@@ -184,8 +184,25 @@ fn main() -> i32 {
   ```rad
   let p2 = Point { x: 42, ..p1 }
   ```
-- **Struct & Tuple Destructuring**: Bind fields directly in `let` statements:
+- **Struct & Tuple Destructuring**: Bind fields directly in `let` statements and `for ... in` loops:
   ```rad
   let Point { x, y } = p2
   let (left, right) = pair
+  for (a, b) in pairs { println(a + b) }
+  ```
+
+---
+
+## 8.7 `#[derive(Debug, Clone, PartialEq)]` & Default Trait Methods (v0.2.6)
+
+- **`#[derive(...)]`**: Automatically synthesize `.debug() -> String`, `.clone() -> Self`, and `.eq(other: Self) -> bool` on `struct` declarations.
+- **Default Trait Methods**: Traits may provide default method bodies inherited by `impl Trait for Struct`, while missing required methods emit diagnostic `E0032`:
+  ```rad
+  #[derive(Debug, Clone, PartialEq)]
+  struct Item { id: i64, label: String }
+
+  trait Greeter {
+      fn prefix(self) -> str;
+      fn greet(self) -> String { return f"Hello, {self.prefix()}!" }
+  }
   ```

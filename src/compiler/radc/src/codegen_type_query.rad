@@ -659,6 +659,14 @@ impl Codegen {
                             if self.is_expr_float(first_arg) {
                                 return "f64"
                             }
+                            if ep[first_arg].kind == EXPR_TUPLE {
+                                return "tuple"
+                            }
+                            if self.is_expr_ptr(first_arg) {
+                                let sn = self.get_expr_struct_name(first_arg)
+                                if str_len(sn) > 0usize { return sn }
+                                return "ptr"
+                            }
                         }
                     }
                     if ep[coll_id].kind == EXPR_IDENT {

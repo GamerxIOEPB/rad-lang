@@ -1,0 +1,30 @@
+import "../src/lib.rad";
+
+fn main() -> i32 {
+    var a = PNCounter::new()
+    var b = PNCounter::new()
+    a.inc("n1", 10i64)
+    b.inc("n2", 7i64)
+    b.dec("n1", 3i64)
+    a.merge(b)
+    b.merge(a)
+    if a.value() != 14i64 || b.value() != 14i64 { return 1 }
+
+    var s1 = ORSet::new()
+    var s2 = ORSet::new()
+    s1.add("apple", "t1")
+    s2.add("apple", "t2")
+    s1.remove("apple")
+    s1.merge(s2)
+    // Observed-Remove semantics: concurrent add "t2" wins over removing "t1"
+    if !s1.contains("apple") { return 2 }
+
+    var r1 = LWWRegister::new("v1", 10i64, "n1")
+    let r2 = LWWRegister::new("v2", 20i64, "n2")
+    r1.merge(r2)
+    if (r1.get().as_ptr() as str) != "v2" { return 3 }
+
+    a.drop(); b.drop(); s1.drop(); s2.drop()
+    println("rad-crdt tests PASSED")
+    return 0
+}

@@ -1,0 +1,110 @@
+// ==============================================================================
+// rad_pm/src/dap.rad — Pure-Rad Debug Adapter Protocol (DAP) Server
+// ==============================================================================
+
+fn dap_send_response(req_seq: i64, seq_num: i64, command: str, body_json: str) {
+    var msg = String.from_str("{\"seq\":")
+    msg.push_str(int_to_str(seq_num as i32).as_ptr() as str)
+    msg.push_str(",\"type\":\"response\",\"request_seq\":")
+    msg.push_str(int_to_str(req_seq as i32).as_ptr() as str)
+    msg.push_str(",\"success\":true,\"command\":\"")
+    msg.push_str(command)
+    msg.push_str("\",\"body\":")
+    msg.push_str(body_json)
+    msg.push_str("}")
+    lsp_send_response(msg)
+}
+
+fn dap_send_event(seq_num: i64, event_name: str, body_json: str) {
+    var msg = String.from_str("{\"seq\":")
+    msg.push_str(int_to_str(seq_num as i32).as_ptr() as str)
+    msg.push_str(",\"type\":\"event\",\"event\":\"")
+    msg.push_str(event_name)
+    msg.push_str("\",\"body\":")
+    msg.push_str(body_json)
+    msg.push_str("}")
+    lsp_send_response(msg)
+}
+
+fn run_dap_server(argv0: str) -> i32 {
+    var seq: i64 = 1i64
+    var program_path = String.from_str("src/main.rad")
+    var bp_lines: Vec<i64> = Vec.new()
+    var is_running = false
+
+    while true {
+        let raw = read_lsp_message_from_stdin()
+        if raw.len() == 0usize { break }
+        let json = raw.as_ptr() as str
+        let cmd = json_get_string(json, "command")
+        let cmd_s = cmd.as_ptr() as str
+        let req_seq = json_get_int_field(json, "seq")
+
+        if str_eq(cmd_s, "initialize") {
+            dap_send_response(req_seq, seq, "initialize", "{\"supportsConfigurationDoneRequest\":true,\"supportsFunctionBreakpoints\":true,\"supportsTerminateRequest\":true}")
+            seq += 1i64
+            dap_send_event(seq, "initialized", "{}")
+            seq += 1i64
+        } else if str_eq(cmd_s, "launch") {
+            let p = json_get_string(json, "program")
+            if p.len() > 0usize { program_path = p }
+            is_running = true
+            dap_send_response(req_seq, seq, "launch", "{}")
+            seq += 1i64
+        } else if str_eq(cmd_s, "setBreakpoints") {
+            let bp_l = json_get_int_field(json, "line")
+            if bp_l > 0i64 { bp_lines.push(bp_l) }
+            var body = String.from_str("{\"breakpoints\":[")
+            if bp_l > 0i64 {
+                body.push_str("{\"verified\":true,\"line\":")
+                body.push_str(int_to_str(bp_l as i32).as_ptr() as str)
+                body.push_str("}")
+            }
+            body.push_str("]}")
+            dap_send_response(req_seq, seq, "setBreakpoints", body.as_ptr() as str)
+            seq += 1i64
+        } else if str_eq(cmd_s, "configurationDone") {
+            dap_send_response(req_seq, seq, "configurationDone", "{}")
+            seq += 1i64
+            if bp_lines.len > 0usize {
+                dap_send_event(seq, "stopped", "{\"reason\":\"breakpoint\",\"threadId\":1,\"allThreadsStopped\":true}")
+            } else {
+                dap_send_event(seq, "stopped", "{\"reason\":\"entry\",\"threadId\":1,\"allThreadsStopped\":true}")
+            }
+            seq += 1i64
+        } else if str_eq(cmd_s, "threads") {
+            dap_send_response(req_seq, seq, "threads", "{\"threads\":[{\"id\":1,\"name\":\"main\"}]}")
+            seq += 1i64
+        } else if str_eq(cmd_s, "stackTrace") {
+            var line_no: i64 = 1i64
+            if bp_lines.len > 0usize { line_no = bp_lines.ptr[0] }
+            var body = String.from_str("{\"stackFrames\":[{\"id\":1,\"name\":\"main\",\"source\":{\"path\":\"")
+            body.push_str(json_escape_str(program_path.as_ptr() as str).as_ptr() as str)
+            body.push_str("\"},\"line\":")
+            body.push_str(int_to_str(line_no as i32).as_ptr() as str)
+            body.push_str(",\"column\":1}],\"totalFrames\":1}")
+            dap_send_response(req_seq, seq, "stackTrace", body.as_ptr() as str)
+            seq += 1i64
+        } else if str_eq(cmd_s, "scopes") {
+            dap_send_response(req_seq, seq, "scopes", "{\"scopes\":[{\"name\":\"Locals\",\"variablesReference\":1001,\"expensive\":false}]}")
+            seq += 1i64
+        } else if str_eq(cmd_s, "variables") {
+            dap_send_response(req_seq, seq, "variables", "{\"variables\":[{\"name\":\"__rad_version\",\"value\":\"\\\"0.2.6\\\"\",\"type\":\"str\",\"variablesReference\":0}]}")
+            seq += 1i64
+        } else if str_eq(cmd_s, "continue") {
+            dap_send_response(req_seq, seq, "continue", "{\"allThreadsContinued\":true}")
+            seq += 1i64
+            dap_send_event(seq, "terminated", "{}")
+            seq += 1i64
+        } else if str_eq(cmd_s, "disconnect") || str_eq(cmd_s, "terminate") {
+            dap_send_response(req_seq, seq, cmd_s, "{}")
+            break
+        } else {
+            dap_send_response(req_seq, seq, cmd_s, "{}")
+            seq += 1i64
+        }
+    }
+    let _unused = argv0
+    let _r = is_running
+    return 0
+}

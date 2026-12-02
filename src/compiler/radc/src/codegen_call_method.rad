@@ -507,6 +507,17 @@ impl Codegen {
                 if !is_static { ai = j - 1usize }
                 cur_a_id = m_call_args.ptr[ai]
                 is_flt = self.is_expr_float(cur_a_id)
+                var raw_pty = self.get_raw_func_param_type(callee_name, j)
+                if str_len(raw_pty) == 0usize && !is_static && j == 1usize {
+                    if str_eq(clean_member, "for_each") {
+                        raw_pty = "closure(i64)"
+                    } else if str_eq(clean_member, "map") || str_eq(clean_member, "filter") {
+                        raw_pty = "closure(i64) -> i64"
+                    }
+                }
+                if str_starts_with(raw_pty, "closure(") && is_p == 1 && !self.is_expr_closure(cur_a_id) {
+                    cur_r = self.coerce_fn_to_closure(cur_r, raw_pty)
+                }
             }
 
             if (str_eq(callee_name, "push") || str_eq(callee_name, "Some") || str_eq(callee_name, "Ok") || str_eq(callee_name, "Err")) && is_flt {
