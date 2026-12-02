@@ -21,6 +21,8 @@ const EXPR_AWAIT: i32 = 16
 const EXPR_TUPLE: i32 = 17
 const EXPR_FSTRING: i32 = 18
 const EXPR_LAMBDA: i32 = 19
+const EXPR_IF: i32 = 20
+const EXPR_BLOCK: i32 = 21
 
 struct SourceFile {
     file_path: String,
@@ -80,6 +82,7 @@ struct FunctionDef {
     has_body: bool,
     source_id: usize,
     default_exprs: Vec<usize>,
+    fn_line: i64,
 }
 
 struct TraitMethodDef {

@@ -10,11 +10,12 @@ impl Codegen {
         let k = ep[expr_id].kind
         if k == EXPR_IDENT {
             let vname = ep[expr_id].str_val.as_ptr() as str
+            let ir_vname = self.get_var_ir_name(vname)
             let p_reg = self.alloc_ssa()
             self.ir.push_str("  %")
             self.ir.push_str(int_to_str(p_reg).as_ptr() as str)
             self.ir.push_str(" = getelementptr inbounds i64, ptr %")
-            self.ir.push_str(vname)
+            self.ir.push_str(ir_vname)
             self.ir.push_str(".addr, i64 0\n")
             return p_reg
         }
@@ -936,16 +937,17 @@ impl Codegen {
         } else if un_op == TOK_AMP {
             if ep[sub_id].kind == EXPR_IDENT {
                 let vname = ep[sub_id].str_val.as_ptr() as str
+                let ir_vname = self.get_var_ir_name(vname)
                 let vty = self.get_raw_var_type(vname)
                 let lty = self.emit_llvm_type(vty)
                 if str_eq(lty, "ptr") {
                     self.ir.push_str(" = load ptr, ptr %")
-                    self.ir.push_str(vname)
+                    self.ir.push_str(ir_vname)
                     self.ir.push_str(".addr, align 8\n")
                     return res
                 }
                 self.ir.push_str(" = bitcast ptr %")
-                self.ir.push_str(vname)
+                self.ir.push_str(ir_vname)
                 self.ir.push_str(".addr to ptr\n")
                 return res
             }

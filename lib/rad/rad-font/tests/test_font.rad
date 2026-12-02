@@ -1,0 +1,20 @@
+import "../src/lib.rad";
+
+fn main() -> i32 {
+    let font = BitmapFont::builtin_5x7()
+    let (w, h, mask) = font.rasterize_text_mask("RAD!", 2usize)
+    if w != 48usize || h != 14usize || mask.len != 48usize * 14usize {
+        println(f"FAIL: unexpected dimensions {w}x{h}")
+        return 1
+    }
+    var lit = 0usize
+    for i in 0usize..mask.len {
+        if mask.ptr[i] > 0u8 { lit += 1usize }
+    }
+    if lit == 0usize {
+        println("FAIL: no pixels lit")
+        return 1
+    }
+    println("rad-font tests PASSED")
+    return 0
+}

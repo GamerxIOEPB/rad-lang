@@ -18,6 +18,9 @@ fn handle_initialize(id: i64) {
     res.push_str("\"referencesProvider\":true,")
     res.push_str("\"documentSymbolProvider\":true,")
     res.push_str("\"renameProvider\":true,")
+    res.push_str("\"codeActionProvider\":true,")
+    res.push_str("\"inlayHintProvider\":true,")
+    res.push_str("\"workspaceSymbolProvider\":true,")
     res.push_str("\"documentFormattingProvider\":true")
     res.push_str("},\"serverInfo\":{\"name\":\"rad-lsp\",\"version\":\"0.2.6\"}}")
     lsp_send_result(id, res.as_ptr() as str)
@@ -1537,6 +1540,160 @@ fn handle_formatting(id: i64, doc_text: String) {
     lsp_send_result(id, res.as_ptr() as str)
 }
 
+fn handle_code_action(id: i64, uri: str, text: str, line: i64) {
+    let lines = split_source_lines(text)
+    var out = String.from_str("[")
+    if line >= 0i64 && (line as usize) < lines.len {
+        let lstr = lines.ptr[line as usize].as_ptr() as str
+        let p = lstr as *raw u8
+        let n = str_len(lstr)
+        var i: usize = 0usize
+        while i < n && (p[i] == 32u8 || p[i] == 9u8) { i += 1usize }
+        if i + 4usize <= n && p[i] == 118u8 && p[i + 1usize] == 97u8 && p[i + 2usize] == 114u8 && p[i + 3usize] == 32u8 {
+            out.push_str("{\"title\":\"Convert unused 'var' to immutable 'let'\",\"kind\":\"quickfix\",\"edit\":{\"changes\":{\"")
+            out.push_str(uri)
+            out.push_str("\":[{\"range\":{\"start\":{\"line\":")
+            out.push_str(int_to_str(line as i32).as_ptr() as str)
+            out.push_str(",\"character\":")
+            out.push_str(int_to_str(i as i32).as_ptr() as str)
+            out.push_str("},\"end\":{\"line\":")
+            out.push_str(int_to_str(line as i32).as_ptr() as str)
+            out.push_str(",\"character\":")
+            out.push_str(int_to_str((i + 3usize) as i32).as_ptr() as str)
+            out.push_str("}},\"newText\":\"let\"}]}}}")
+        }
+    }
+    out.push_str("]")
+    lsp_send_result(id, out.as_ptr() as str)
+}
+
+fn handle_inlay_hint(id: i64, text: str) {
+    let lines = split_source_lines(text)
+    var out = String.from_str("[")
+    var count = 0
+    var li: usize = 0usize
+    while li < lines.len {
+        let lstr = lines.ptr[li].as_ptr() as str
+        let p = lstr as *raw u8
+        let n = str_len(lstr)
+        var i: usize = 0usize
+        while i < n && (p[i] == 32u8 || p[i] == 9u8) { i += 1usize }
+        if i + 4usize <= n && p[i] == 108u8 && p[i + 1usize] == 101u8 && p[i + 2usize] == 116u8 && p[i + 3usize] == 32u8 {
+            var j = i + 4usize
+            while j < n && p[j] == 32u8 { j += 1usize }
+            let name_start = j
+            while j < n && ((p[j] >= 97u8 && p[j] <= 122u8) || (p[j] >= 65u8 && p[j] <= 90u8) || (p[j] >= 48u8 && p[j] <= 57u8) || p[j] == 95u8) {
+                j += 1usize
+            }
+            let name_end = j
+            while j < n && p[j] == 32u8 { j += 1usize }
+            if name_end > name_start && j < n && p[j] == 61u8 {
+                var rhs = j + 1usize
+                while rhs < n && p[rhs] == 32u8 { rhs += 1usize }
+                var hint_ty = ""
+                if rhs < n && p[rhs] == 34u8 {
+                    hint_ty = ": str"
+                } else if rhs + 1usize < n && p[rhs] == 102u8 && p[rhs + 1usize] == 34u8 {
+                    hint_ty = ": String"
+                } else if rhs + 4usize <= n && ((p[rhs] == 116u8 && p[rhs + 1usize] == 114u8 && p[rhs + 2usize] == 117u8 && p[rhs + 3usize] == 101u8) || (rhs + 5usize <= n && p[rhs] == 102u8 && p[rhs + 1usize] == 97u8 && p[rhs + 2usize] == 108u8 && p[rhs + 3usize] == 115u8 && p[rhs + 4usize] == 101u8)) {
+                    hint_ty = ": bool"
+                } else if rhs < n && p[rhs] >= 48u8 && p[rhs] <= 57u8 {
+                    var has_dot = false
+                    var k = rhs
+                    while k < n && ((p[k] >= 48u8 && p[k] <= 57u8) || p[k] == 46u8) {
+                        if p[k] == 46u8 { has_dot = true }
+                        k += 1usize
+                    }
+                    if has_dot { hint_ty = ": f64" } else { hint_ty = ": i64" }
+                }
+                if str_len(hint_ty) > 0usize {
+                    if count > 0 { out.push_str(",") }
+                    out.push_str("{\"position\":{\"line\":")
+                    out.push_str(int_to_str(li as i32).as_ptr() as str)
+                    out.push_str(",\"character\":")
+                    out.push_str(int_to_str(name_end as i32).as_ptr() as str)
+                    out.push_str("},\"label\":\"")
+                    out.push_str(hint_ty)
+                    out.push_str("\",\"kind\":1}")
+                    count += 1
+                }
+            }
+        }
+        li += 1usize
+    }
+    out.push_str("]")
+    lsp_send_result(id, out.as_ptr() as str)
+}
+
+fn lsp_extract_ident_after(line: str, kw: str) -> String {
+    let kwl = str_len(kw)
+    let p = (line as usize + kwl) as *raw u8
+    var out = String.new()
+    var i: usize = 0usize
+    while p[i] != 0u8 {
+        let c = p[i]
+        if (c >= 97u8 && c <= 122u8) || (c >= 65u8 && c <= 90u8) || (c >= 48u8 && c <= 57u8) || c == 95u8 {
+            out.push_byte(c)
+        } else {
+            break
+        }
+        i += 1usize
+    }
+    return out
+}
+
+fn handle_workspace_symbol(id: i64, query: str) {
+    let flist_path = make_tmp_path("rad_lsp_ws", ".txt")
+    var fcmd = String.from_str("find src -type f -name '*.rad' > ")
+    fcmd.push_str(flist_path.as_ptr() as str)
+    fcmd.push_str(" 2>/dev/null")
+    let _f = system(fcmd.as_ptr() as str)
+    let flist = read_file_str(flist_path.as_ptr() as str)
+    let _rm = remove(flist_path.as_ptr() as str)
+    let files = split_source_lines(flist)
+    var out = String.from_str("[")
+    var cnt = 0
+    var fi: usize = 0usize
+    while fi < files.len {
+        let fpath = files.ptr[fi].as_ptr() as str
+        if str_len(fpath) > 0usize {
+            let content = read_file_str(fpath)
+            let lines = split_source_lines(content)
+            var li: usize = 0usize
+            while li < lines.len {
+                let raw = lines.ptr[li].as_ptr() as str
+                var t = raw
+                if str_starts_with(t, "pub ") { t = (t as usize + 4usize) as str }
+                var sym_kind = 0
+                var sname = String.new()
+                if str_starts_with(t, "fn ") { sym_kind = 12; sname = extract_fn_name_from_line(t) }
+                else if str_starts_with(t, "struct ") { sym_kind = 23; sname = lsp_extract_ident_after(t, "struct ") }
+                else if str_starts_with(t, "enum ") { sym_kind = 10; sname = lsp_extract_ident_after(t, "enum ") }
+                else if str_starts_with(t, "trait ") { sym_kind = 11; sname = lsp_extract_ident_after(t, "trait ") }
+                if sym_kind != 0 && sname.len() > 0usize && (str_len(query) == 0usize || str_contains(sname.as_ptr() as str, query)) {
+                    if cnt > 0 { out.push_str(",") }
+                    out.push_str("{\"name\":\"")
+                    out.push_str(sname.as_ptr() as str)
+                    out.push_str("\",\"kind\":")
+                    out.push_str(int_to_str(sym_kind).as_ptr() as str)
+                    out.push_str(",\"location\":{\"uri\":\"file://")
+                    out.push_str(fpath)
+                    out.push_str("\",\"range\":{\"start\":{\"line\":")
+                    out.push_str(int_to_str(li as i32).as_ptr() as str)
+                    out.push_str(",\"character\":0},\"end\":{\"line\":")
+                    out.push_str(int_to_str(li as i32).as_ptr() as str)
+                    out.push_str(",\"character\":1}}}}")
+                    cnt += 1
+                }
+                li += 1usize
+            }
+        }
+        fi += 1usize
+    }
+    out.push_str("]")
+    lsp_send_result(id, out.as_ptr() as str)
+}
+
 // ------------------------------------------------------------------------------
 // Main LSP Server Entry Loop
 // ------------------------------------------------------------------------------
@@ -1636,6 +1793,19 @@ fn run_lsp_server(argv0: str) -> i32 {
             let u = uri.as_ptr() as str
             let doc_text = server.get_document(u)
             handle_rename(id, u, doc_text, line, col, new_name.as_ptr() as str)
+        } else if str_eq(m, "textDocument/codeAction") {
+            let uri = json_get_string(json, "uri")
+            let line = json_get_int_field(json, "line")
+            let u = uri.as_ptr() as str
+            let doc_text = server.get_document(u)
+            handle_code_action(id, u, doc_text, line)
+        } else if str_eq(m, "textDocument/inlayHint") {
+            let uri = json_get_string(json, "uri")
+            let doc_text = server.get_document(uri.as_ptr() as str)
+            handle_inlay_hint(id, doc_text)
+        } else if str_eq(m, "workspace/symbol") {
+            let q = json_get_string(json, "query")
+            handle_workspace_symbol(id, q.as_ptr() as str)
         } else if str_eq(m, "shutdown") {
             server.is_shutdown = true
             lsp_send_null(id)

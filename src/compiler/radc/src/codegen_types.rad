@@ -105,6 +105,9 @@ impl Codegen {
             }
         }
         t = self.resolve_type_alias(t);
+        if str_starts_with(t, "async_task<") {
+            return "ptr"
+        }
         while str_starts_with(t, " ") {
             t = (t as usize + 1usize) as str;
         }

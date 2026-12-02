@@ -340,7 +340,7 @@ module.exports = grammar({
 
     assignment_statement: $ => seq(
       field('left', $._expression),
-      choice('=', '+=', '-=', '*=', '/=', '%='),
+      choice('=', '+=', '-=', '*=', '/=', '%=', '&=', '|=', '^=', '<<=', '>>='),
       field('right', $._expression),
       optional(';')
     ),
@@ -402,13 +402,16 @@ module.exports = grammar({
     )),
 
     binary_expression: $ => choice(
-      prec.left(1, seq($._expression, '||', $._expression)),
-      prec.left(2, seq($._expression, '&&', $._expression)),
-      prec.left(3, seq($._expression, choice('==', '!='), $._expression)),
-      prec.left(4, seq($._expression, choice('<', '<=', '>', '>='), $._expression)),
-      prec.left(5, seq($._expression, choice('+', '-'), $._expression)),
-      prec.left(6, seq($._expression, choice('*', '/', '%'), $._expression)),
-      prec.left(7, seq($._expression, choice('&', '|', '^', '<<', '>>'), $._expression))
+      prec.left(1, seq($._expression, '|>', $._expression)),
+      prec.left(2, seq($._expression, choice('..', '..='), $._expression)),
+      prec.left(3, seq($._expression, '??', $._expression)),
+      prec.left(4, seq($._expression, '||', $._expression)),
+      prec.left(5, seq($._expression, '&&', $._expression)),
+      prec.left(6, seq($._expression, choice('==', '!='), $._expression)),
+      prec.left(7, seq($._expression, choice('<', '<=', '>', '>='), $._expression)),
+      prec.left(8, seq($._expression, choice('+', '-'), $._expression)),
+      prec.left(9, seq($._expression, choice('*', '/', '%'), $._expression)),
+      prec.left(10, seq($._expression, choice('&', '|', '^', '<<', '>>'), $._expression))
     ),
 
     cast_expression: $ => prec(9, seq(
@@ -442,10 +445,9 @@ module.exports = grammar({
       ']'
     )),
 
-    await_expression: $ => prec(11, seq(
-      $._expression,
-      '.',
-      'await'
+    await_expression: $ => prec(11, choice(
+      seq('await', $._expression),
+      seq($._expression, '.', 'await')
     )),
 
     argument_list: $ => seq(
@@ -459,14 +461,14 @@ module.exports = grammar({
       optional($.type_arguments),
       '{',
       commaSep($.field_initializer),
+      optional(seq(optional(','), '..', $._expression)),
       optional(','),
       '}'
     ),
 
     field_initializer: $ => seq(
       field('name', $.identifier),
-      ':',
-      field('value', $._expression)
+      optional(seq(':', field('value', $._expression)))
     ),
 
     array_expression: $ => seq(

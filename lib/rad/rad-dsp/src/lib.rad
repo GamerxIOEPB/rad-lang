@@ -1,0 +1,131 @@
+// ==============================================================================
+// rad-dsp — Pure-Rad Radix-2 FFT/IFFT, Window Functions & Biquad IIR Filters
+// ==============================================================================
+
+extern "C" {
+    fn sin(x: f64) -> f64;
+    fn cos(x: f64) -> f64;
+    fn sqrt(x: f64) -> f64;
+}
+
+pub fn dsp_pi() -> f64 {
+    return 3.141592653589793
+}
+
+pub struct Complex {
+    pub re: f64,
+    pub im: f64,
+}
+
+impl Complex {
+    pub fn new(re: f64, im: f64 = 0.0) -> Complex {
+        return Complex { re: re, im: im }
+    }
+
+    pub fn mag(self) -> f64 {
+        return sqrt(self.re * self.re + self.im * self.im)
+    }
+}
+
+pub fn fft(var buf: Vec<Complex>, invert: bool = false) {
+    let n = buf.len
+    if n <= 1usize { return }
+
+    // Bit-reversal permutation
+    var j: usize = 0usize
+    for i in 1usize..n {
+        var bit = n >> 1usize
+        while (j & bit) != 0usize {
+            j ^= bit
+            bit >>= 1usize
+        }
+        j ^= bit
+        if i < j {
+            let tmp = buf.ptr[i]
+            buf.ptr[i] = buf.ptr[j]
+            buf.ptr[j] = tmp
+        }
+    }
+
+    var len: usize = 2usize
+    while len <= n {
+        var ang = (2.0 * dsp_pi()) / (len as f64)
+        if !invert { ang = -ang }
+        let wlen_re = cos(ang)
+        let wlen_im = sin(ang)
+        var i: usize = 0usize
+        while i < n {
+            var w_re = 1.0
+            var w_im = 0.0
+            let half = len >> 1usize
+            for k in 0usize..half {
+                let u = buf.ptr[i + k]
+                let v_raw = buf.ptr[i + k + half]
+                let v_re = v_raw.re * w_re - v_raw.im * w_im
+                let v_im = v_raw.re * w_im + v_raw.im * w_re
+                buf.ptr[i + k] = Complex::new(u.re + v_re, u.im + v_im)
+                buf.ptr[i + k + half] = Complex::new(u.re - v_re, u.im - v_im)
+                let nw_re = w_re * wlen_re - w_im * wlen_im
+                w_im = w_re * wlen_im + w_im * wlen_re
+                w_re = nw_re
+            }
+            i += len
+        }
+        len <<= 1usize
+    }
+
+    if invert {
+        let inv_n = 1.0 / (n as f64)
+        for i in 0usize..n {
+            buf.ptr[i] = Complex::new(buf.ptr[i].re * inv_n, buf.ptr[i].im * inv_n)
+        }
+    }
+}
+
+pub fn hann_window(n: usize) -> Vec<f64> {
+    var w: Vec<f64> = Vec.new()
+    if n <= 1usize {
+        for _i in 0usize..n { w.push(1.0) }
+        return w
+    }
+    for i in 0usize..n {
+        let v = 0.5 * (1.0 - cos((2.0 * dsp_pi() * (i as f64)) / ((n - 1usize) as f64)))
+        w.push(v)
+    }
+    return w
+}
+
+pub struct BiquadFilter {
+    pub b0: f64,
+    pub b1: f64,
+    pub b2: f64,
+    pub a1: f64,
+    pub a2: f64,
+    pub z1: f64,
+    pub z2: f64,
+}
+
+impl BiquadFilter {
+    pub fn lowpass(sample_rate: f64, cutoff_hz: f64, q: f64 = 0.7071) -> BiquadFilter {
+        let w0 = (2.0 * dsp_pi() * cutoff_hz) / sample_rate
+        let alpha = sin(w0) / (2.0 * q)
+        let cos_w0 = cos(w0)
+        let a0 = 1.0 + alpha
+        return BiquadFilter {
+            b0: ((1.0 - cos_w0) * 0.5) / a0,
+            b1: (1.0 - cos_w0) / a0,
+            b2: ((1.0 - cos_w0) * 0.5) / a0,
+            a1: (-2.0 * cos_w0) / a0,
+            a2: (1.0 - alpha) / a0,
+            z1: 0.0,
+            z2: 0.0,
+        }
+    }
+
+    pub fn process(var self, x: f64) -> f64 {
+        let y = self.b0 * x + self.z1
+        self.z1 = self.b1 * x - self.a1 * y + self.z2
+        self.z2 = self.b2 * x - self.a2 * y
+        return y
+    }
+}

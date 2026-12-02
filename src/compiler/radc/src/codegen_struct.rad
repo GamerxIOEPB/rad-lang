@@ -234,6 +234,22 @@ impl Codegen {
         if k == EXPR_TRY || k == EXPR_AWAIT {
             return self.get_expr_struct_name(ep[expr_id].left)
         }
+        if k == EXPR_BLOCK {
+            if ep[expr_id].right != 0usize {
+                return self.get_expr_struct_name(ep[expr_id].right)
+            }
+            return ""
+        }
+        if k == EXPR_IF {
+            let ts = self.get_expr_struct_name(ep[expr_id].right)
+            if str_len(ts) > 0usize {
+                return ts
+            }
+            if ep[expr_id].args.len > 0usize && ep[expr_id].args.ptr[0usize] != 0usize {
+                return self.get_expr_struct_name(ep[expr_id].args.ptr[0usize])
+            }
+            return ""
+        }
         return ""
     }
 
@@ -364,6 +380,7 @@ impl Codegen {
         if str_eq(field_name, "body") { return 4i64 }
         if str_eq(field_name, "is_test") { return 5i64 }
         if str_eq(field_name, "is_async") { return 6i64 }
+        if str_eq(field_name, "fn_line") { return 10i64 }
 
         // TraitMethodDef
         if str_eq(field_name, "method_name") { return 0i64 }
@@ -445,6 +462,8 @@ impl Codegen {
         if str_eq(field_name, "loop_label_names") { return 22i64 }
         if str_eq(field_name, "scope_var_names") { return 23i64 }
         if str_eq(field_name, "scope_var_types") { return 24i64 }
+        if str_eq(field_name, "scope_var_ir_names") { return 25i64 }
+        if str_eq(field_name, "debug_locs") { return 26i64 }
 
         // CompilerOptions
         if str_eq(field_name, "input_paths") { return 0i64 }

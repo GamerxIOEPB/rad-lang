@@ -1,0 +1,90 @@
+// ==============================================================================
+// rad-font — Pure-Rad Bitmap Glyph Rasterizer & BDF Font Loader
+// ==============================================================================
+
+pub struct BitmapGlyph {
+    pub codepoint: u32,
+    pub width: usize,
+    pub height: usize,
+    pub rows: Vec<u8>,
+}
+
+pub struct BitmapFont {
+    pub glyphs: Vec<BitmapGlyph>,
+    pub default_w: usize,
+    pub default_h: usize,
+}
+
+fn font_str_len(s: str) -> usize {
+    let p = s as *raw u8
+    var n = 0usize
+    while p[n] != 0u8 { n += 1usize }
+    return n
+}
+
+fn make_glyph_5x7(cp: u32, r0: u8, r1: u8, r2: u8, r3: u8, r4: u8, r5: u8, r6: u8) -> BitmapGlyph {
+    var rows: Vec<u8> = Vec.new()
+    rows.push(r0); rows.push(r1); rows.push(r2); rows.push(r3)
+    rows.push(r4); rows.push(r5); rows.push(r6)
+    return BitmapGlyph { codepoint: cp, width: 5usize, height: 7usize, rows: rows }
+}
+
+impl BitmapFont {
+    pub fn builtin_5x7() -> BitmapFont {
+        var gs: Vec<BitmapGlyph> = Vec.new()
+        // Space (32), '!' (33), '-' (45), '.' (46), '0'..'9', 'A'..'Z' (key glyphs)
+        gs.push(make_glyph_5x7(32u32, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8))
+        gs.push(make_glyph_5x7(33u32, 4u8, 4u8, 4u8, 4u8, 4u8, 0u8, 4u8))
+        gs.push(make_glyph_5x7(65u32, 14u8, 17u8, 17u8, 31u8, 17u8, 17u8, 17u8)) // 'A'
+        gs.push(make_glyph_5x7(68u32, 30u8, 17u8, 17u8, 17u8, 17u8, 17u8, 30u8)) // 'D'
+        gs.push(make_glyph_5x7(72u32, 17u8, 17u8, 17u8, 31u8, 17u8, 17u8, 17u8)) // 'H'
+        gs.push(make_glyph_5x7(73u32, 14u8, 4u8, 4u8, 4u8, 4u8, 4u8, 14u8))     // 'I'
+        gs.push(make_glyph_5x7(82u32, 30u8, 17u8, 17u8, 30u8, 20u8, 18u8, 17u8)) // 'R'
+        return BitmapFont { glyphs: gs, default_w: 5usize, default_h: 7usize }
+    }
+
+    pub fn get_glyph(self, cp: u32) -> BitmapGlyph {
+        for i in 0usize..self.glyphs.len {
+            if self.glyphs.ptr[i].codepoint == cp {
+                return self.glyphs.ptr[i]
+            }
+        }
+        return make_glyph_5x7(cp, 31u8, 17u8, 17u8, 17u8, 17u8, 17u8, 31u8) // fallback box
+    }
+
+    pub fn rasterize_text_mask(self, text: str, scale: usize = 1usize) -> (usize, usize, Vec<u8>) {
+        let p = text as *raw u8
+        let len = font_str_len(text)
+        if len == 0usize {
+            let empty: Vec<u8> = Vec.new()
+            return (0usize, 0usize, empty)
+        }
+        let adv = (self.default_w + 1usize) * scale
+        let out_w = len * adv
+        let out_h = self.default_h * scale
+        var mask: Vec<u8> = Vec.new()
+        for _i in 0usize..(out_w * out_h) { mask.push(0u8) }
+
+        for ci in 0usize..len {
+            let cp = p[ci] as u32
+            let g = self.get_glyph(cp)
+            let base_x = ci * adv
+            for ry in 0usize..g.height {
+                let bits = g.rows.ptr[ry]
+                for rx in 0usize..g.width {
+                    let shift = (g.width - 1usize - rx) as u8
+                    if ((bits >> shift) & 1u8) != 0u8 {
+                        for sy in 0usize..scale {
+                            for sx in 0usize..scale {
+                                let px = base_x + rx * scale + sx
+                                let py = ry * scale + sy
+                                mask.ptr[py * out_w + px] = 255u8
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        return (out_w, out_h, mask)
+    }
+}

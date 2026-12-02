@@ -20,7 +20,7 @@ on:
       title:
         description: 'Release Title'
         required: false
-        default: 'Rad v0.2.6 — Ergonomic Language Wave, 26 Zero-Dep Libraries, Pure-Rad SMT & Wasm32 Target'
+        default: 'Rad v0.2.6 — Ergonomic Language Wave, 31 Zero-Dep Libraries, Pure-Rad SMT & Wasm32 Target'
       notes:
         description: 'Release Notes / Description'
         required: false
@@ -199,7 +199,7 @@ jobs:
           ARGS+=(--tag "$TAG")
 
           TITLE="${{ github.event.inputs.title }}"
-          [ -z "$TITLE" ] && TITLE="Rad v0.2.6 — Ergonomic Language Wave, 26 Zero-Dep Libraries, Pure-Rad SMT & Wasm32 Target"
+          [ -z "$TITLE" ] && TITLE="Rad v0.2.6 — Ergonomic Language Wave, 31 Zero-Dep Libraries, Pure-Rad SMT & Wasm32 Target"
           ARGS+=(--title "$TITLE")
 
           NOTES="${{ github.event.inputs.notes }}"

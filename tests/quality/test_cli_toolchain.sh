@@ -110,9 +110,14 @@ fn test_smoke_v026() {
 }
 fn main() -> i32 { return 0 }
 EOF
-"$RAD_BIN" test --junit "$TMP_WORK/junit.xml" | grep -q "JUnit XML report written"
+TEST_FILTER_OUT="$("$RAD_BIN" test --filter smoke_v026)"
+echo "$TEST_FILTER_OUT" | grep -q "test_smoke_v026"
+TEST_JUNIT_OUT="$("$RAD_BIN" test --junit "$TMP_WORK/junit.xml")"
+echo "$TEST_JUNIT_OUT" | grep -q "JUnit XML report written"
 grep -q 'name="test_smoke_v026"' "$TMP_WORK/junit.xml"
-echo "PASS: rad test --junit generated valid XML report"
+echo "PASS: rad test --filter and --junit generated valid XML report"
+"$RAD_BIN" audit | grep -q "Audit complete"
+echo "PASS: rad audit verified manifest and lockfile"
 
 echo "=== [7/9] Testing rad bench --json and baselines ==="
 mkdir -p "$TMP_WORK/cli_smoke_pkg/benches"

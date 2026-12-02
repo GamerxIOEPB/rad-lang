@@ -45,6 +45,7 @@ impl Parser {
         self.expect_tok(TOK_LBRACE, "{")
         var arms = Vec.new()
         var seen_wildcard = false
+        var matched_variants: Vec<String> = Vec.new()
         while self.peek_kind() != TOK_RBRACE && self.peek_kind() != TOK_EOF {
             let arm_l = self.cur_tok_line()
             let arm_c = self.cur_tok_col()
@@ -80,6 +81,49 @@ impl Parser {
                         expr_line: arm_l,
                         expr_col: arm_c,
                     })
+                }
+                var pat_alts: Vec<usize> = Vec.new()
+                self.collect_or_patterns(pat_expr, pat_alts)
+                var pai = 0usize
+                while pai < pat_alts.len {
+                    let ae = pat_alts.ptr[pai]
+                    let ak = self.exprs.ptr[ae].kind
+                    if ak == EXPR_IDENT {
+                        let s_pat = self.exprs.ptr[ae].str_val.as_ptr() as str
+                        if str_contains(s_pat, "::") {
+                            matched_variants.push(String.from_str(s_pat))
+                        }
+                    } else if ak == EXPR_FIELD_ACCESS {
+                        let recv_e = self.exprs.ptr[ae].left
+                        if self.exprs.ptr[recv_e].kind == EXPR_IDENT {
+                            var vkey = String.from_str(self.exprs.ptr[recv_e].str_val.as_ptr() as str)
+                            vkey.push_str("::")
+                            vkey.push_str(self.exprs.ptr[ae].field_name.as_ptr() as str)
+                            matched_variants.push(vkey)
+                        }
+                    } else if ak == EXPR_CALL || ak == EXPR_METHOD_CALL {
+                        let ce = self.exprs.ptr[ae].left
+                        if ce != 0usize && self.exprs.ptr[ce].kind == EXPR_IDENT {
+                            let s_call = self.exprs.ptr[ce].str_val.as_ptr() as str
+                            if str_contains(s_call, "::") {
+                                matched_variants.push(String.from_str(s_call))
+                            } else if ak == EXPR_METHOD_CALL {
+                                var vkey = String.from_str(s_call)
+                                vkey.push_str("::")
+                                vkey.push_str(self.exprs.ptr[ae].str_val.as_ptr() as str)
+                                matched_variants.push(vkey)
+                            }
+                        } else if ce != 0usize && self.exprs.ptr[ce].kind == EXPR_FIELD_ACCESS {
+                            let recv_e = self.exprs.ptr[ce].left
+                            if self.exprs.ptr[recv_e].kind == EXPR_IDENT {
+                                var vkey = String.from_str(self.exprs.ptr[recv_e].str_val.as_ptr() as str)
+                                vkey.push_str("::")
+                                vkey.push_str(self.exprs.ptr[ce].field_name.as_ptr() as str)
+                                matched_variants.push(vkey)
+                            }
+                        }
+                    }
+                    pai = pai + 1usize
                 }
                 if self.exprs.ptr[pat_expr].kind == EXPR_TUPLE {
                     is_tuple_pat = true
@@ -509,6 +553,64 @@ impl Parser {
             })
         }
         self.expect_tok(TOK_RBRACE, "}")
+        if !seen_wildcard && matched_variants.len > 0usize {
+            let first_v = matched_variants.ptr[0usize].as_ptr() as str
+            var prefix = String.new()
+            let vp = first_v as *raw u8
+            let vlen = str_len(first_v)
+            var vi = 0usize
+            while vi + 1usize < vlen {
+                if vp[vi] == 58u8 && vp[vi + 1usize] == 58u8 {
+                    var ki = 0usize
+                    while ki < vi + 2usize {
+                        prefix.push_byte(vp[ki])
+                        ki = ki + 1usize
+                    }
+                    break
+                }
+                vi = vi + 1usize
+            }
+            let pfx_s = prefix.as_ptr() as str
+            if str_len(pfx_s) > 2usize {
+                var expected_vars: Vec<String> = Vec.new()
+                if str_eq(pfx_s, "Option::") {
+                    expected_vars.push(String.from_str("Option::Some"))
+                    expected_vars.push(String.from_str("Option::None"))
+                } else if str_eq(pfx_s, "Result::") {
+                    expected_vars.push(String.from_str("Result::Ok"))
+                    expected_vars.push(String.from_str("Result::Err"))
+                } else {
+                    var ci_e = 0usize
+                    while ci_e < self.const_names.len {
+                        let cn = self.const_names.ptr[ci_e].as_ptr() as str
+                        if str_starts_with(cn, pfx_s) {
+                            expected_vars.push(String.from_str(cn))
+                        }
+                        ci_e = ci_e + 1usize
+                    }
+                }
+                var ei = 0usize
+                while ei < expected_vars.len {
+                    let ev = expected_vars.ptr[ei].as_ptr() as str
+                    var covered = false
+                    var mi = 0usize
+                    while mi < matched_variants.len {
+                        if str_eq(matched_variants.ptr[mi].as_ptr() as str, ev) {
+                            covered = true
+                            break
+                        }
+                        mi = mi + 1usize
+                    }
+                    if !covered {
+                        var emsg = String.from_str("non-exhaustive match: missing variant '")
+                        emsg.push_str(ev)
+                        emsg.push_str("' (add arm or '_' wildcard)")
+                        self.report_error("E0031", emsg.as_ptr() as str, tok_l, tok_c)
+                    }
+                    ei = ei + 1usize
+                }
+            }
+        }
         var current_else = Vec.new()
         var ai = arms.len
         while ai > 0usize {

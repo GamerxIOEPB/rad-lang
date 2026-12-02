@@ -91,9 +91,6 @@ impl Codegen {
         self.ir.push_str("if.then.")
         self.ir.push_str(int_to_str(lbl_then).as_ptr() as str)
         self.ir.push_str(":\n")
-        let shadowed_names: Vec<String> = Vec.new()
-        let shadowed_saved: Vec<i32> = Vec.new()
-        self.save_shadowed_vars(sp[stmt_id].then_stmts, shadowed_names, shadowed_saved)
 
         let prev_defers_then = self.active_defers.len
         let prev_drops_then = self.active_drops_var.len
@@ -113,11 +110,11 @@ impl Codegen {
         while self.scope_var_names.len > prev_scope_then {
             let _psn = self.scope_var_names.pop()
             let _pst = self.scope_var_types.pop()
+            let _psi = self.scope_var_ir_names.pop()
         }
         if !then_terminates {
             self.emit_defers_from(prev_defers_then)
             self.emit_drops_from(prev_drops_then, "")
-            self.restore_shadowed_vars(shadowed_names, shadowed_saved)
             self.ir.push_str("  br label %if.merge.")
             self.ir.push_str(int_to_str(lbl_merge).as_ptr() as str)
             self.ir.push_str("\n")
@@ -130,9 +127,6 @@ impl Codegen {
         self.ir.push_str("if.else.")
         self.ir.push_str(int_to_str(lbl_else).as_ptr() as str)
         self.ir.push_str(":\n")
-        let else_shadowed_names: Vec<String> = Vec.new()
-        let else_shadowed_saved: Vec<i32> = Vec.new()
-        self.save_shadowed_vars(sp[stmt_id].else_stmts, else_shadowed_names, else_shadowed_saved)
         let prev_defers_else = self.active_defers.len
         let prev_drops_else = self.active_drops_var.len
         let prev_scope_else = self.scope_var_names.len
@@ -151,11 +145,11 @@ impl Codegen {
         while self.scope_var_names.len > prev_scope_else {
             let _psn = self.scope_var_names.pop()
             let _pst = self.scope_var_types.pop()
+            let _psi = self.scope_var_ir_names.pop()
         }
         if !else_terminates {
             self.emit_defers_from(prev_defers_else)
             self.emit_drops_from(prev_drops_else, "")
-            self.restore_shadowed_vars(else_shadowed_names, else_shadowed_saved)
             self.ir.push_str("  br label %if.merge.")
             self.ir.push_str(int_to_str(lbl_merge).as_ptr() as str)
             self.ir.push_str("\n")
@@ -227,6 +221,7 @@ impl Codegen {
         while self.scope_var_names.len > prev_scope_while {
             let _psn = self.scope_var_names.pop()
             let _pst = self.scope_var_types.pop()
+            let _psi = self.scope_var_ir_names.pop()
         }
         if !body_terminates {
             self.emit_defers_from(prev_defers_while)
@@ -316,6 +311,7 @@ impl Codegen {
         let prev_scope_for = self.scope_var_names.len
         self.scope_var_names.push(String.from_str(vname))
         self.scope_var_types.push(String.from_str("usize"))
+        self.scope_var_ir_names.push(String.from_str(vname))
         self.loop_drop_stack.push(prev_drops_for)
         self.loop_defer_stack.push(prev_defers_for)
         var bi = 0usize
@@ -333,6 +329,7 @@ impl Codegen {
         while self.scope_var_names.len > prev_scope_for {
             let _psn = self.scope_var_names.pop()
             let _pst = self.scope_var_types.pop()
+            let _psi = self.scope_var_ir_names.pop()
         }
         if !body_terminates {
             self.emit_defers_from(prev_defers_for)
@@ -464,6 +461,7 @@ impl Codegen {
         let prev_scope_for_in = self.scope_var_names.len
         self.scope_var_names.push(String.from_str(vname))
         self.scope_var_types.push(String.from_str(raw_elem_ty))
+        self.scope_var_ir_names.push(String.from_str(vname))
         let elem_ty = self.get_var_type(vname)
         let is_ptr = str_eq(elem_ty, "ptr")
         let is_fl = str_eq(elem_ty, "double")
@@ -530,6 +528,7 @@ impl Codegen {
         while self.scope_var_names.len > prev_scope_for_in {
             let _psn = self.scope_var_names.pop()
             let _pst = self.scope_var_types.pop()
+            let _psi = self.scope_var_ir_names.pop()
         }
         if !body_terminates {
             self.emit_defers_from(prev_defers_for_in)

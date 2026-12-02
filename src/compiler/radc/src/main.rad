@@ -976,6 +976,8 @@ fn main(argc: i32, argv: *raw *raw u8) -> i32 {
         loop_label_names: Vec.new(),
         scope_var_names: Vec.new(),
         scope_var_types: Vec.new(),
+        scope_var_ir_names: Vec.new(),
+        debug_locs: Vec.new(),
     }
     codegen.parser.filename = main_src
     let ir = codegen.generate()

@@ -1,0 +1,13 @@
+enum Color { Red, Green, Blue }
+
+fn f(c: Color) -> i64 {
+    match c {
+        Color::Red => 1,
+        Color::Green => 2,
+    }
+    return 0
+}
+
+fn main() -> i32 {
+    return 0
+}

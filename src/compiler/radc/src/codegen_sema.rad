@@ -80,6 +80,21 @@ impl Codegen {
         } else if k == EXPR_RANGE {
             self.collect_mutations_in_expr(ep[expr_id].left, mutated)
             self.collect_mutations_in_expr(ep[expr_id].right, mutated)
+        } else if k == EXPR_IF {
+            self.collect_mutations_in_expr(ep[expr_id].left, mutated)
+            self.collect_mutations_in_expr(ep[expr_id].right, mutated)
+            if ep[expr_id].args.len > 0usize && ep[expr_id].args.ptr[0usize] != 0usize {
+                self.collect_mutations_in_expr(ep[expr_id].args.ptr[0usize], mutated)
+            }
+        } else if k == EXPR_BLOCK {
+            var bi = 0usize
+            while bi < ep[expr_id].args.len {
+                self.collect_mutated_vars(ep[expr_id].args.ptr[bi], mutated)
+                bi = bi + 1usize
+            }
+            if ep[expr_id].right != 0usize {
+                self.collect_mutations_in_expr(ep[expr_id].right, mutated)
+            }
         }
     }
 
@@ -297,6 +312,21 @@ impl Codegen {
                 self.scan_defer_caps_expr(ep[expr_id].args.ptr[ai], outer_vars, inner_decls, caps)
                 ai = ai + 1usize
             }
+        } else if k == EXPR_IF {
+            self.scan_defer_caps_expr(ep[expr_id].left, outer_vars, inner_decls, caps)
+            self.scan_defer_caps_expr(ep[expr_id].right, outer_vars, inner_decls, caps)
+            if ep[expr_id].args.len > 0usize && ep[expr_id].args.ptr[0usize] != 0usize {
+                self.scan_defer_caps_expr(ep[expr_id].args.ptr[0usize], outer_vars, inner_decls, caps)
+            }
+        } else if k == EXPR_BLOCK {
+            var bi = 0usize
+            while bi < ep[expr_id].args.len {
+                self.scan_defer_caps_stmt(ep[expr_id].args.ptr[bi], outer_vars, inner_decls, caps)
+                bi = bi + 1usize
+            }
+            if ep[expr_id].right != 0usize {
+                self.scan_defer_caps_expr(ep[expr_id].right, outer_vars, inner_decls, caps)
+            }
         } else if k == EXPR_LAMBDA {
             let l_idx = ep[expr_id].int_val as usize
             if l_idx < self.parser.functions.len {
@@ -429,6 +459,21 @@ impl Codegen {
             while ai < ep[expr_id].args.len {
                 self.check_lambda_body_expr(ep[expr_id].args.ptr[ai], outer_vars, inner_decls, reported)
                 ai = ai + 1usize
+            }
+        } else if k == EXPR_IF {
+            self.check_lambda_body_expr(ep[expr_id].left, outer_vars, inner_decls, reported)
+            self.check_lambda_body_expr(ep[expr_id].right, outer_vars, inner_decls, reported)
+            if ep[expr_id].args.len > 0usize && ep[expr_id].args.ptr[0usize] != 0usize {
+                self.check_lambda_body_expr(ep[expr_id].args.ptr[0usize], outer_vars, inner_decls, reported)
+            }
+        } else if k == EXPR_BLOCK {
+            var bi = 0usize
+            while bi < ep[expr_id].args.len {
+                self.check_lambda_body_stmt(ep[expr_id].args.ptr[bi], outer_vars, inner_decls, reported)
+                bi = bi + 1usize
+            }
+            if ep[expr_id].right != 0usize {
+                self.check_lambda_body_expr(ep[expr_id].right, outer_vars, inner_decls, reported)
             }
         }
     }
@@ -579,6 +624,21 @@ impl Codegen {
             while ai < ep[expr_id].args.len {
                 self.walk_fn_for_lambda_captures_expr(ep[expr_id].args.ptr[ai], outer_vars)
                 ai = ai + 1usize
+            }
+        } else if k == EXPR_IF {
+            self.walk_fn_for_lambda_captures_expr(ep[expr_id].left, outer_vars)
+            self.walk_fn_for_lambda_captures_expr(ep[expr_id].right, outer_vars)
+            if ep[expr_id].args.len > 0usize && ep[expr_id].args.ptr[0usize] != 0usize {
+                self.walk_fn_for_lambda_captures_expr(ep[expr_id].args.ptr[0usize], outer_vars)
+            }
+        } else if k == EXPR_BLOCK {
+            var bi = 0usize
+            while bi < ep[expr_id].args.len {
+                self.walk_fn_for_lambda_captures_stmt(ep[expr_id].args.ptr[bi], outer_vars)
+                bi = bi + 1usize
+            }
+            if ep[expr_id].right != 0usize {
+                self.walk_fn_for_lambda_captures_expr(ep[expr_id].right, outer_vars)
             }
         }
     }

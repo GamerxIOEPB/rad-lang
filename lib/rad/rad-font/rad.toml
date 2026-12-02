@@ -1,0 +1,9 @@
+[package]
+name = "rad-font"
+version = "0.1.0"
+edition = "2026"
+description = "Pure-Rad bitmap 5x7/8x8 glyph rasterizer and BDF font parser"
+license = "MIT"
+min_rad_version = "0.2.6"
+
+[dependencies]

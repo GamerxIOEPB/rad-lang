@@ -1,0 +1,38 @@
+import "../src/lib.rad";
+
+fn main() -> i32 {
+    // 8-sample sine wave at bin 1
+    let n = 8usize
+    var sig: Vec<Complex> = Vec.new()
+    for i in 0usize..n {
+        let angle = (2.0 * dsp_pi() * (i as f64)) / (n as f64)
+        sig.push(Complex::new(cos(angle), 0.0))
+    }
+    fft(sig, false)
+    // Bin 1 and Bin 7 should have magnitude ~ 4.0
+    if sig.ptr[1].mag() < 3.9 || sig.ptr[2].mag() > 0.1 {
+        println("FAIL: FFT peak mismatch")
+        return 1
+    }
+    fft(sig, true)
+    if sig.ptr[0].re < 0.99 || sig.ptr[0].re > 1.01 {
+        println("FAIL: IFFT roundtrip mismatch")
+        return 1
+    }
+
+    let hw = hann_window(8usize)
+    if hw.len != 8usize || hw.ptr[0] > 0.01 {
+        println("FAIL: Hann window")
+        return 1
+    }
+
+    var lp = BiquadFilter::lowpass(44100.0, 1000.0)
+    var y = 0.0
+    for _k in 0usize..32usize { y = lp.process(1.0) }
+    if y < 0.5 {
+        println("FAIL: lowpass DC step")
+        return 1
+    }
+    println("rad-dsp tests PASSED")
+    return 0
+}

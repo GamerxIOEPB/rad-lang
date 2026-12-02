@@ -1,0 +1,9 @@
+[package]
+name = "rad-dsp"
+version = "0.1.0"
+edition = "2026"
+description = "Pure-Rad Digital Signal Processing: Radix-2 Cooley-Tukey FFT/IFFT, Hann windowing, and Biquad filters"
+license = "MIT"
+min_rad_version = "0.2.6"
+
+[dependencies]

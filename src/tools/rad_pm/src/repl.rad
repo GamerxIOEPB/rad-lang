@@ -1,0 +1,284 @@
+// ==============================================================================
+// rad_pm/src/repl.rad — Interactive Multi-Line Rad REPL
+// ==============================================================================
+
+fn cmd_repl(argv0: str) -> i32 {
+    let radc = find_radc_compiler(argv0)
+    if radc.len() == 0usize {
+        println("error: could not locate radc compiler for REPL")
+        return 1
+    }
+
+    println("Rad Interactive REPL (v0.2.6)")
+    println("Type ':help' for commands, ':quit' or Ctrl+D to exit.")
+
+    var decls = String.new()
+    var stmts = String.new()
+    let src_path = make_tmp_path("rad_repl", ".rad")
+    let bin_path = make_tmp_path("rad_repl_bin", "")
+    let ir_path = make_tmp_path("rad_repl_ir", ".ll")
+
+    while true {
+        putchar(114) // r
+        putchar(97)  // a
+        putchar(100) // d
+        putchar(62)  // >
+        putchar(32)  // space
+        let _fl0 = fflush(0usize as *raw u8)
+
+        var buf = String.new()
+        var depth: i32 = 0
+        var is_eof = false
+        while true {
+            let rl = repl_read_line()
+            is_eof = rl.is_eof
+            let lstr = rl.text.as_ptr() as str
+            if buf.len() > 0usize { buf.push_byte(10u8) }
+            buf.push_str(lstr)
+            depth = depth + repl_brace_delta(lstr)
+            let last_trim = doc_trim(lstr)
+            var has_cont = false
+            if str_len(last_trim.as_ptr() as str) > 0usize {
+                let lp = last_trim.as_ptr() as *raw u8
+                let ltlen = str_len(lp as str)
+                if lp[ltlen - 1usize] == 92u8 { has_cont = true }
+            }
+            if (depth <= 0 && !has_cont) || is_eof {
+                break
+            }
+            putchar(32); putchar(32); putchar(46); putchar(46); putchar(46); putchar(32)
+            let _fl1 = fflush(0usize as *raw u8)
+        }
+
+        if is_eof && buf.len() == 0usize {
+            println("")
+            break
+        }
+
+        let trimmed = doc_trim(buf.as_ptr() as str)
+        if str_len(trimmed.as_ptr() as str) == 0usize {
+            if is_eof { break }
+            continue
+        }
+
+        let tstr = trimmed.as_ptr() as str
+        if str_eq(tstr, ":quit") || str_eq(tstr, ":exit") {
+            break
+        }
+        if str_eq(tstr, ":help") {
+            println("REPL commands:")
+            println("  :help          Show this help message")
+            println("  :type <expr>   Inspect inferred type of an expression")
+            println("  :ir <expr>     Display generated LLVM IR for an expression")
+            println("  :vars          Show accumulated declarations and statements")
+            println("  :load <file>   Load declarations/statements from a .rad file")
+            println("  :save <file>   Save current session as a standalone .rad file")
+            println("  :clear         Clear accumulated REPL state")
+            println("  :quit          Exit the REPL")
+            println("Multi-line braced blocks and pure expressions are evaluated automatically.")
+            continue
+        }
+        if str_eq(tstr, ":clear") {
+            decls = String.new()
+            stmts = String.new()
+            println("REPL state cleared.")
+            continue
+        }
+        if str_eq(tstr, ":vars") || str_eq(tstr, ":state") {
+            println("--- Declarations ---")
+            if decls.len() > 0usize { print(decls.as_ptr() as str) } else { println("(none)") }
+            println("--- Statements ---")
+            if stmts.len() > 0usize { print(stmts.as_ptr() as str) } else { println("(none)") }
+            continue
+        }
+        if str_starts_with(tstr, ":save ") {
+            let save_p_s = doc_trim(((tstr as usize) + 6usize) as str)
+            var out_prog = String.new()
+            out_prog.push_str(decls.as_ptr() as str)
+            out_prog.push_str("\nfn main() -> i32 {\n")
+            out_prog.push_str(stmts.as_ptr() as str)
+            out_prog.push_str("    return 0\n}\n")
+            if write_file_str(save_p_s.as_ptr() as str, out_prog.as_ptr() as str) {
+                print("Saved REPL session to ")
+                println(save_p_s.as_ptr() as str)
+            } else {
+                println("error: failed to write REPL session file")
+            }
+            continue
+        }
+        if str_starts_with(tstr, ":load ") {
+            let load_p_s = doc_trim(((tstr as usize) + 6usize) as str)
+            let load_p = load_p_s.as_ptr() as str
+            if !file_exists(load_p) {
+                println("error: file not found")
+            } else {
+                let loaded = read_file_str(load_p)
+                decls.push_str(loaded.as_ptr() as str)
+                decls.push_str("\n")
+                print("Loaded ")
+                println(load_p)
+            }
+            continue
+        }
+        if str_starts_with(tstr, ":ir ") || str_starts_with(tstr, ":type ") {
+            let is_ir_cmd = str_starts_with(tstr, ":ir ")
+            var skip_n = 6usize
+            if is_ir_cmd { skip_n = 4usize }
+            let expr_s = doc_trim(((tstr as usize) + skip_n) as str)
+            var prog = String.new()
+            if decls.len() > 0usize { prog.push_str(decls.as_ptr() as str) }
+            prog.push_str("fn __repl_probe() {\n")
+            if stmts.len() > 0usize { prog.push_str(stmts.as_ptr() as str) }
+            prog.push_str("    let __repl_val = (")
+            prog.push_str(expr_s.as_ptr() as str)
+            prog.push_str(")\n    println(f\"{__repl_val}\")\n}\nfn main() -> i32 {\n    return 0\n}\n")
+            let _w = write_file_str(src_path.as_ptr() as str, prog.as_ptr() as str)
+            var icmd = String.new()
+            icmd.push_str(radc.as_ptr() as str)
+            icmd.push_str(" --emit-llvm ")
+            icmd.push_str(src_path.as_ptr() as str)
+            icmd.push_str(" -o ")
+            icmd.push_str(ir_path.as_ptr() as str)
+            icmd.push_byte(0u8)
+            let irc = system(icmd.as_ptr() as str)
+            if irc == 0 && file_exists(ir_path.as_ptr() as str) {
+                let ir_txt = read_file_str(ir_path.as_ptr() as str)
+                let ir_lines = split_source_lines(ir_txt)
+                var in_probe = false
+                var found_ty = String.new()
+                var li: usize = 0usize
+                while li < ir_lines.len {
+                    let il = ir_lines.ptr[li].as_ptr() as str
+                    if str_contains(il, "define ") && str_contains(il, "@__repl_probe") {
+                        in_probe = true
+                    }
+                    if in_probe {
+                        if is_ir_cmd {
+                            println(il)
+                        } else if str_contains(il, "%__repl_val.addr = alloca ") {
+                            let rest_s = doc_trim(((il as usize) + 28usize) as str)
+                            var rty = String.new()
+                            let rp = rest_s.as_ptr() as *raw u8
+                            let rplen = str_len(rp as str)
+                            var ri: usize = 0usize
+                            while ri < rplen && rp[ri] != 44u8 {
+                                rty.push_byte(rp[ri])
+                                ri = ri + 1usize
+                            }
+                            found_ty = doc_trim(rty.as_ptr() as str)
+                        }
+                        if str_eq(il, "}") { break }
+                    }
+                    li = li + 1usize
+                }
+                if !is_ir_cmd {
+                    if found_ty.len() > 0usize {
+                        var tmsg = String.new()
+                        tmsg.push_str("type: ")
+                        tmsg.push_str(repl_llvm_to_rad_type(found_ty.as_ptr() as str))
+                        println(tmsg.as_ptr() as str)
+                    } else {
+                        println("type: void / inferred")
+                    }
+                    let _fl2 = fflush(0usize as *raw u8)
+                }
+            }
+            let _rm1 = remove(src_path.as_ptr() as str)
+            let _rm2 = remove(ir_path.as_ptr() as str)
+            continue
+        }
+
+        let is_decl = str_starts_with(tstr, "fn ") || str_starts_with(tstr, "pub fn ") || str_starts_with(tstr, "struct ") || str_starts_with(tstr, "pub struct ") || str_starts_with(tstr, "enum ") || str_starts_with(tstr, "trait ") || str_starts_with(tstr, "impl ") || str_starts_with(tstr, "type ") || str_starts_with(tstr, "const ") || str_starts_with(tstr, "import ")
+        let is_stmt_kw = str_starts_with(tstr, "let ") || str_starts_with(tstr, "var ") || str_starts_with(tstr, "if ") || str_starts_with(tstr, "while ") || str_starts_with(tstr, "for ") || str_starts_with(tstr, "loop ") || str_starts_with(tstr, "match ") || str_starts_with(tstr, "println") || str_starts_with(tstr, "print") || str_starts_with(tstr, "eprintln") || str_starts_with(tstr, "return ") || repl_has_assign_eq(tstr)
+
+        if !is_decl && !is_stmt_kw {
+            // Try evaluating as a value expression and printing result!
+            var eprog = String.new()
+            if decls.len() > 0usize { eprog.push_str(decls.as_ptr() as str) }
+            eprog.push_str("fn main() -> i32 {\n")
+            if stmts.len() > 0usize { eprog.push_str(stmts.as_ptr() as str) }
+            eprog.push_str("    let __repl_res = (")
+            eprog.push_str(tstr)
+            eprog.push_str(")\n    println(f\"=> {__repl_res}\")\n    return 0\n}\n")
+            if write_file_str(src_path.as_ptr() as str, eprog.as_ptr() as str) {
+                var ecmd = String.new()
+                ecmd.push_str(radc.as_ptr() as str)
+                ecmd.push_str(" ")
+                ecmd.push_str(src_path.as_ptr() as str)
+                ecmd.push_str(" -o ")
+                ecmd.push_str(bin_path.as_ptr() as str)
+                ecmd.push_str(" >/dev/null 2>&1")
+                ecmd.push_byte(0u8)
+                let erc = system(ecmd.as_ptr() as str)
+                if erc == 0 {
+                    let _fl3 = fflush(0usize as *raw u8)
+                    var rcmd = String.new()
+                    rcmd.push_str(bin_path.as_ptr() as str)
+                    rcmd.push_byte(0u8)
+                    let _ = system(rcmd.as_ptr() as str)
+                    let _r1 = remove(src_path.as_ptr() as str)
+                    let _r2 = remove(bin_path.as_ptr() as str)
+                    if is_eof { break }
+                    continue
+                }
+            }
+        }
+
+        var program = String.new()
+        if decls.len() > 0usize {
+            program.push_str(decls.as_ptr() as str)
+        }
+        if is_decl {
+            program.push_str(tstr)
+            program.push_str("\nfn main() -> i32 {\n    return 0\n}\n")
+        } else {
+            program.push_str("fn main() -> i32 {\n")
+            if stmts.len() > 0usize {
+                program.push_str(stmts.as_ptr() as str)
+            }
+            program.push_str("    ")
+            program.push_str(tstr)
+            program.push_str("\n    return 0\n}\n")
+        }
+
+        if !write_file_str(src_path.as_ptr() as str, program.as_ptr() as str) {
+            println("error: failed to write REPL temporary source")
+            continue
+        }
+
+        var compile_cmd = String.new()
+        compile_cmd.push_str(radc.as_ptr() as str)
+        compile_cmd.push_str(" ")
+        compile_cmd.push_str(src_path.as_ptr() as str)
+        compile_cmd.push_str(" -o ")
+        compile_cmd.push_str(bin_path.as_ptr() as str)
+        compile_cmd.push_byte(0u8)
+        let crc = system(compile_cmd.as_ptr() as str)
+        if crc == 0 {
+            if is_decl {
+                decls.push_str(tstr)
+                decls.push_str("\n")
+            } else {
+                let _fl4 = fflush(0usize as *raw u8)
+                var run_cmd = String.new()
+                run_cmd.push_str(bin_path.as_ptr() as str)
+                run_cmd.push_byte(0u8)
+                let _ = system(run_cmd.as_ptr() as str)
+                if str_starts_with(tstr, "let ") || str_starts_with(tstr, "var ") || str_contains(tstr, " = ") || str_contains(tstr, "+=") || str_contains(tstr, "-=") {
+                    stmts.push_str("    ")
+                    stmts.push_str(tstr)
+                    stmts.push_str("\n")
+                }
+            }
+        }
+
+        let _ = remove(src_path.as_ptr() as str)
+        let _ = remove(bin_path.as_ptr() as str)
+
+        if is_eof {
+            break
+        }
+    }
+
+    return 0
+}

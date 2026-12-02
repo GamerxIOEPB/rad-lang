@@ -39,12 +39,195 @@ impl Codegen {
         return false
     }
 
+    fn emit_expr_block(var self, expr_id: usize) -> i32 {
+        let ep = self.parser.exprs.ptr
+        let prev_defers = self.active_defers.len
+        let prev_drops = self.active_drops_var.len
+        let prev_scope = self.scope_var_names.len
+        var bi = 0usize
+        var terminated = false
+        while bi < ep[expr_id].args.len {
+            let sid = ep[expr_id].args.ptr[bi]
+            if !terminated {
+                self.emit_stmt(sid)
+                if self.stmt_terminates(sid) {
+                    terminated = true
+                }
+            }
+            bi = bi + 1usize
+        }
+        var res = 0
+        if !terminated {
+            let tail_e = ep[expr_id].right
+            var skip_var = ""
+            if tail_e != 0usize {
+                if ep[tail_e].kind == EXPR_IDENT {
+                    skip_var = ep[tail_e].str_val.as_ptr() as str
+                }
+                res = self.emit_expr(tail_e)
+            } else {
+                res = self.alloc_ssa()
+                self.ir.push_str("  %")
+                self.ir.push_str(int_to_str(res).as_ptr() as str)
+                self.ir.push_str(" = add i64 0, 0\n")
+            }
+            self.emit_defers_from(prev_defers)
+            self.emit_drops_from(prev_drops, skip_var)
+        }
+        self.pop_drops_to(prev_drops)
+        while self.active_defers.len > prev_defers {
+            let _pd = self.active_defers.pop()
+        }
+        while self.scope_var_names.len > prev_scope {
+            let _psn = self.scope_var_names.pop()
+            let _pst = self.scope_var_types.pop()
+            let _psi = self.scope_var_ir_names.pop()
+        }
+        return res
+    }
+
+    fn emit_expr_if(var self, expr_id: usize) -> i32 {
+        let ep = self.parser.exprs.ptr
+        let cond_e = ep[expr_id].left
+        let then_e = ep[expr_id].right
+        var else_e = 0usize
+        if ep[expr_id].args.len > 0usize {
+            else_e = ep[expr_id].args.ptr[0usize]
+        }
+        var res_llvm_ty = "i64"
+        if self.is_expr_ptr(expr_id) {
+            res_llvm_ty = "ptr"
+        } else if self.is_expr_float(expr_id) {
+            if self.is_expr_f32(expr_id) {
+                res_llvm_ty = "float"
+            } else {
+                res_llvm_ty = "double"
+            }
+        }
+        var slot_name = String.from_str("__if_res_")
+        slot_name.push_str(int_to_str(expr_id as i32).as_ptr() as str)
+        let slot_str = slot_name.as_ptr() as str
+
+        let cond_reg = self.emit_expr(cond_e)
+        let bool_reg = self.emit_to_bool_i1(cond_e, cond_reg)
+        let lbl_then = self.alloc_label()
+        let lbl_else = self.alloc_label()
+        let lbl_merge = self.alloc_label()
+
+        self.ir.push_str("  br i1 %")
+        self.ir.push_str(int_to_str(bool_reg).as_ptr() as str)
+        self.ir.push_str(", label %if_expr.then.")
+        self.ir.push_str(int_to_str(lbl_then).as_ptr() as str)
+        self.ir.push_str(", label %if_expr.else.")
+        self.ir.push_str(int_to_str(lbl_else).as_ptr() as str)
+        self.ir.push_str("\n")
+
+        self.ir.push_str("if_expr.then.")
+        self.ir.push_str(int_to_str(lbl_then).as_ptr() as str)
+        self.ir.push_str(":\n")
+        let tr = self.emit_expr(then_e)
+        if tr != 0 {
+            self.ir.push_str("  store ")
+            self.ir.push_str(res_llvm_ty)
+            self.ir.push_str(" %")
+            self.ir.push_str(int_to_str(tr).as_ptr() as str)
+            self.ir.push_str(", ptr %")
+            self.ir.push_str(slot_str)
+            self.ir.push_str(".addr, align 8\n")
+        }
+        self.ir.push_str("  br label %if_expr.merge.")
+        self.ir.push_str(int_to_str(lbl_merge).as_ptr() as str)
+        self.ir.push_str("\n")
+
+        self.ir.push_str("if_expr.else.")
+        self.ir.push_str(int_to_str(lbl_else).as_ptr() as str)
+        self.ir.push_str(":\n")
+        if else_e != 0usize {
+            let er = self.emit_expr(else_e)
+            if er != 0 {
+                self.ir.push_str("  store ")
+                self.ir.push_str(res_llvm_ty)
+                self.ir.push_str(" %")
+                self.ir.push_str(int_to_str(er).as_ptr() as str)
+                self.ir.push_str(", ptr %")
+                self.ir.push_str(slot_str)
+                self.ir.push_str(".addr, align 8\n")
+            }
+        }
+        self.ir.push_str("  br label %if_expr.merge.")
+        self.ir.push_str(int_to_str(lbl_merge).as_ptr() as str)
+        self.ir.push_str("\n")
+
+        self.ir.push_str("if_expr.merge.")
+        self.ir.push_str(int_to_str(lbl_merge).as_ptr() as str)
+        self.ir.push_str(":\n")
+        let out_reg = self.alloc_ssa()
+        self.ir.push_str("  %")
+        self.ir.push_str(int_to_str(out_reg).as_ptr() as str)
+        self.ir.push_str(" = load ")
+        self.ir.push_str(res_llvm_ty)
+        self.ir.push_str(", ptr %")
+        self.ir.push_str(slot_str)
+        self.ir.push_str(".addr, align 8\n")
+        return out_reg
+    }
+
     fn emit_expr(var self, expr_id: usize) -> i32 {
         let ep = self.parser.exprs.ptr
         let k = ep[expr_id].kind
 
         if k == EXPR_AWAIT {
-            return self.emit_expr(ep[expr_id].left)
+            let inner_id = ep[expr_id].left
+            let task_reg = self.emit_expr(inner_id)
+            if str_starts_with(self.target.as_ptr() as str, "wasm32") || !self.is_expr_ptr(inner_id) {
+                return task_reg
+            }
+            let tid_reg = self.alloc_ssa()
+            self.ir.push_str("  %")
+            self.ir.push_str(int_to_str(tid_reg).as_ptr() as str)
+            self.ir.push_str(" = load i64, ptr %")
+            self.ir.push_str(int_to_str(task_reg).as_ptr() as str)
+            self.ir.push_str(", align 8\n")
+            let join_rc = self.alloc_ssa()
+            self.ir.push_str("  %")
+            self.ir.push_str(int_to_str(join_rc).as_ptr() as str)
+            self.ir.push_str(" = call i32 @pthread_join(i64 %")
+            self.ir.push_str(int_to_str(tid_reg).as_ptr() as str)
+            self.ir.push_str(", ptr null)\n")
+            let slot_ptr = self.alloc_ssa()
+            self.ir.push_str("  %")
+            self.ir.push_str(int_to_str(slot_ptr).as_ptr() as str)
+            self.ir.push_str(" = getelementptr inbounds i64, ptr %")
+            self.ir.push_str(int_to_str(task_reg).as_ptr() as str)
+            self.ir.push_str(", i64 1\n")
+            let raw_val = self.alloc_ssa()
+            self.ir.push_str("  %")
+            self.ir.push_str(int_to_str(raw_val).as_ptr() as str)
+            self.ir.push_str(" = load i64, ptr %")
+            self.ir.push_str(int_to_str(slot_ptr).as_ptr() as str)
+            self.ir.push_str(", align 8\n")
+            self.ir.push_str("  call void @free(ptr %")
+            self.ir.push_str(int_to_str(task_reg).as_ptr() as str)
+            self.ir.push_str(")\n")
+            if self.is_expr_ptr(expr_id) {
+                let p_reg = self.alloc_ssa()
+                self.ir.push_str("  %")
+                self.ir.push_str(int_to_str(p_reg).as_ptr() as str)
+                self.ir.push_str(" = inttoptr i64 %")
+                self.ir.push_str(int_to_str(raw_val).as_ptr() as str)
+                self.ir.push_str(" to ptr\n")
+                return p_reg
+            }
+            if self.is_expr_float(expr_id) {
+                let f_reg = self.alloc_ssa()
+                self.ir.push_str("  %")
+                self.ir.push_str(int_to_str(f_reg).as_ptr() as str)
+                self.ir.push_str(" = bitcast i64 %")
+                self.ir.push_str(int_to_str(raw_val).as_ptr() as str)
+                self.ir.push_str(" to double\n")
+                return f_reg
+            }
+            return raw_val
         }
         if k == EXPR_LAMBDA {
             let fn_idx = ep[expr_id].int_val as usize
@@ -536,13 +719,14 @@ impl Codegen {
             }
 
             let llvm_ty = self.get_var_type(vname)
+            let ir_vname = self.get_var_ir_name(vname)
             let res = self.alloc_ssa()
             self.ir.push_str("  %")
             self.ir.push_str(int_to_str(res).as_ptr() as str)
             self.ir.push_str(" = load ")
             self.ir.push_str(llvm_ty)
             self.ir.push_str(", ptr %")
-            self.ir.push_str(vname)
+            self.ir.push_str(ir_vname)
             self.ir.push_str(".addr, align 8\n")
             if str_eq(llvm_ty, "i32") {
                 let ext = self.alloc_ssa()
@@ -578,6 +762,12 @@ impl Codegen {
         }
         if k == EXPR_TRY {
             return self.emit_expr_try(expr_id)
+        }
+        if k == EXPR_BLOCK {
+            return self.emit_expr_block(expr_id)
+        }
+        if k == EXPR_IF {
+            return self.emit_expr_if(expr_id)
         }
         return 0
     }

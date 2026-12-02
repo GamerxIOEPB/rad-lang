@@ -43,9 +43,186 @@ struct Codegen {
     loop_label_names: Vec<String>,
     scope_var_names: Vec<String>,
     scope_var_types: Vec<String>,
+    scope_var_ir_names: Vec<String>,
+    debug_locs: Vec<String>,
 }
 
 impl Codegen {
+    fn dbg_suffix(var self, line: i64, col: i64) -> String {
+        if !self.debug_info || line <= 0i64 || self.current_func_idx >= self.parser.functions.len {
+            return String.new()
+        }
+        let sub_id = 1000 + (self.current_func_idx as i32) * 2
+        let loc_id = 10000 + (self.debug_locs.len as i32)
+        var c = col
+        if c <= 0i64 { c = 1i64 }
+        var meta = String.from_str("!")
+        meta.push_str(int_to_str(loc_id).as_ptr() as str)
+        meta.push_str(" = !DILocation(line: ")
+        meta.push_str(i64_to_str(line).as_ptr() as str)
+        meta.push_str(", column: ")
+        meta.push_str(i64_to_str(c).as_ptr() as str)
+        meta.push_str(", scope: !")
+        meta.push_str(int_to_str(sub_id).as_ptr() as str)
+        meta.push_str(")\n")
+        self.debug_locs.push(meta)
+
+        var sfx = String.from_str(", !dbg !")
+        sfx.push_str(int_to_str(loc_id).as_ptr() as str)
+        return sfx
+    }
+
+    fn is_fn_async(self, fname: str) -> bool {
+        var fi = 0usize
+        while fi < self.parser.functions.len {
+            let f = self.parser.functions.ptr[fi]
+            if f.has_body && f.is_async && str_eq(f.fn_name.as_ptr() as str, fname) {
+                return true
+            }
+            fi = fi + 1usize
+        }
+        return false
+    }
+
+    fn emit_async_wrappers(self, func: FunctionDef, fname: str, ret_llvm: str) -> String {
+        var out = String.new()
+        let n_args = func.param_names.len
+        out.push_str("define ptr @__rad_async_worker_")
+        out.push_str(fname)
+        out.push_str("(ptr %__arg) {\nentry:\n")
+        var ai = 0usize
+        while ai < n_args {
+            let slot_idx = 2 + (ai as i32)
+            let p_llvm = self.emit_llvm_type(func.param_types.ptr[ai].as_ptr() as str)
+            out.push_str("  %g_")
+            out.push_str(int_to_str(ai as i32).as_ptr() as str)
+            out.push_str(" = getelementptr inbounds i64, ptr %__arg, i64 ")
+            out.push_str(int_to_str(slot_idx).as_ptr() as str)
+            out.push_str("\n  %raw_")
+            out.push_str(int_to_str(ai as i32).as_ptr() as str)
+            out.push_str(" = load i64, ptr %g_")
+            out.push_str(int_to_str(ai as i32).as_ptr() as str)
+            out.push_str(", align 8\n")
+            if str_eq(p_llvm, "ptr") {
+                out.push_str("  %arg_")
+                out.push_str(int_to_str(ai as i32).as_ptr() as str)
+                out.push_str(" = inttoptr i64 %raw_")
+                out.push_str(int_to_str(ai as i32).as_ptr() as str)
+                out.push_str(" to ptr\n")
+            } else if str_eq(p_llvm, "double") {
+                out.push_str("  %arg_")
+                out.push_str(int_to_str(ai as i32).as_ptr() as str)
+                out.push_str(" = bitcast i64 %raw_")
+                out.push_str(int_to_str(ai as i32).as_ptr() as str)
+                out.push_str(" to double\n")
+            } else if str_eq(p_llvm, "i32") {
+                out.push_str("  %arg_")
+                out.push_str(int_to_str(ai as i32).as_ptr() as str)
+                out.push_str(" = trunc i64 %raw_")
+                out.push_str(int_to_str(ai as i32).as_ptr() as str)
+                out.push_str(" to i32\n")
+            }
+            ai = ai + 1usize
+        }
+        out.push_str("  ")
+        if !str_eq(ret_llvm, "void") {
+            out.push_str("%res = ")
+        }
+        out.push_str("call ")
+        out.push_str(ret_llvm)
+        out.push_str(" @__rad_async_impl_")
+        out.push_str(fname)
+        out.push_str("(")
+        ai = 0usize
+        while ai < n_args {
+            if ai > 0usize { out.push_str(", ") }
+            let p_llvm = self.emit_llvm_type(func.param_types.ptr[ai].as_ptr() as str)
+            out.push_str(p_llvm)
+            if str_eq(p_llvm, "i64") {
+                out.push_str(" %raw_")
+            } else {
+                out.push_str(" %arg_")
+            }
+            out.push_str(int_to_str(ai as i32).as_ptr() as str)
+            ai = ai + 1usize
+        }
+        out.push_str(")\n")
+        out.push_str("  %ret_slot = getelementptr inbounds i64, ptr %__arg, i64 1\n")
+        if str_eq(ret_llvm, "void") {
+            out.push_str("  store i64 0, ptr %ret_slot, align 8\n")
+        } else if str_eq(ret_llvm, "ptr") {
+            out.push_str("  %res_i = ptrtoint ptr %res to i64\n  store i64 %res_i, ptr %ret_slot, align 8\n")
+        } else if str_eq(ret_llvm, "double") {
+            out.push_str("  %res_i = bitcast double %res to i64\n  store i64 %res_i, ptr %ret_slot, align 8\n")
+        } else if str_eq(ret_llvm, "i32") {
+            out.push_str("  %res_i = sext i32 %res to i64\n  store i64 %res_i, ptr %ret_slot, align 8\n")
+        } else {
+            out.push_str("  store i64 %res, ptr %ret_slot, align 8\n")
+        }
+        out.push_str("  ret ptr null\n}\n\n")
+
+        out.push_str("define ptr @")
+        out.push_str(fname)
+        out.push_str("(")
+        ai = 0usize
+        while ai < n_args {
+            if ai > 0usize { out.push_str(", ") }
+            let p_llvm = self.emit_llvm_type(func.param_types.ptr[ai].as_ptr() as str)
+            out.push_str(p_llvm)
+            out.push_str(" %p_")
+            out.push_str(int_to_str(ai as i32).as_ptr() as str)
+            ai = ai + 1usize
+        }
+        out.push_str(") {\nentry:\n")
+        let total_bytes = (2usize + n_args) * 8usize
+        out.push_str("  %h = call ptr @malloc(i64 ")
+        out.push_str(int_to_str(total_bytes as i32).as_ptr() as str)
+        out.push_str(")\n")
+        ai = 0usize
+        while ai < n_args {
+            let slot_idx = 2 + (ai as i32)
+            let p_llvm = self.emit_llvm_type(func.param_types.ptr[ai].as_ptr() as str)
+            out.push_str("  %s_")
+            out.push_str(int_to_str(ai as i32).as_ptr() as str)
+            out.push_str(" = getelementptr inbounds i64, ptr %h, i64 ")
+            out.push_str(int_to_str(slot_idx).as_ptr() as str)
+            out.push_str("\n")
+            if str_eq(p_llvm, "ptr") {
+                out.push_str("  %v_")
+                out.push_str(int_to_str(ai as i32).as_ptr() as str)
+                out.push_str(" = ptrtoint ptr %p_")
+                out.push_str(int_to_str(ai as i32).as_ptr() as str)
+                out.push_str(" to i64\n  store i64 %v_")
+                out.push_str(int_to_str(ai as i32).as_ptr() as str)
+            } else if str_eq(p_llvm, "double") {
+                out.push_str("  %v_")
+                out.push_str(int_to_str(ai as i32).as_ptr() as str)
+                out.push_str(" = bitcast double %p_")
+                out.push_str(int_to_str(ai as i32).as_ptr() as str)
+                out.push_str(" to i64\n  store i64 %v_")
+                out.push_str(int_to_str(ai as i32).as_ptr() as str)
+            } else if str_eq(p_llvm, "i32") {
+                out.push_str("  %v_")
+                out.push_str(int_to_str(ai as i32).as_ptr() as str)
+                out.push_str(" = sext i32 %p_")
+                out.push_str(int_to_str(ai as i32).as_ptr() as str)
+                out.push_str(" to i64\n  store i64 %v_")
+                out.push_str(int_to_str(ai as i32).as_ptr() as str)
+            } else {
+                out.push_str("  store i64 %p_")
+                out.push_str(int_to_str(ai as i32).as_ptr() as str)
+            }
+            out.push_str(", ptr %s_")
+            out.push_str(int_to_str(ai as i32).as_ptr() as str)
+            out.push_str(", align 8\n")
+            ai = ai + 1usize
+        }
+        out.push_str("  %rc = call i32 @pthread_create(ptr %h, ptr null, ptr @__rad_async_worker_")
+        out.push_str(fname)
+        out.push_str(", ptr %h)\n  ret ptr %h\n}\n\n")
+        return out
+    }
+
     fn alloc_ssa(var self) -> i32 {
         let id = self.ssa_counter
         self.ssa_counter = self.ssa_counter + 1
@@ -128,6 +305,28 @@ impl Codegen {
         header.push_str("declare i64 @strlen(ptr)\n\n")
 
         let is_wasm_target = str_starts_with(self.target.as_ptr() as str, "wasm32")
+        var has_async_fn = false
+        var has_ext_pt_create = false
+        var has_ext_pt_join = false
+        var achk_i = 0usize
+        while achk_i < self.parser.functions.len {
+            let af = self.parser.functions.ptr[achk_i]
+            if af.has_body && af.is_async {
+                has_async_fn = true
+            } else if !af.has_body {
+                if str_eq(af.fn_name.as_ptr() as str, "pthread_create") { has_ext_pt_create = true }
+                if str_eq(af.fn_name.as_ptr() as str, "pthread_join") { has_ext_pt_join = true }
+            }
+            achk_i = achk_i + 1usize
+        }
+        if has_async_fn && !is_wasm_target {
+            if !has_ext_pt_create {
+                header.push_str("declare i32 @pthread_create(ptr, ptr, ptr, ptr)\n")
+            }
+            if !has_ext_pt_join {
+                header.push_str("declare i32 @pthread_join(i64, ptr)\n")
+            }
+        }
         // Emit extern function declarations
         var ext_i = 0usize
         while ext_i < self.parser.functions.len {
@@ -673,6 +872,7 @@ impl Codegen {
 
             let is_main_entry = (str_eq(fname, "rad_test_main") && self.parser.test_mode) || (str_eq(fname, "main") && !has_test_main)
             let is_user_main = str_eq(fname, "main") && has_test_main
+            let is_async_fn = func.is_async && !is_main_entry && !is_user_main && !is_wasm_target
 
             fn_ir.push_str("define ")
             if is_main_entry {
@@ -683,6 +883,9 @@ impl Codegen {
                 let is_cap_lambda = str_starts_with(fname, "__rad_lambda_") && self.is_lambda_capturing(f_idx)
                 fn_ir.push_str(self.emit_llvm_type(func.ret_type.as_ptr() as str))
                 fn_ir.push_str(" @")
+                if is_async_fn {
+                    fn_ir.push_str("__rad_async_impl_")
+                }
                 fn_ir.push_str(fname)
                 fn_ir.push_str("(")
                 if is_cap_lambda {
@@ -711,6 +914,7 @@ impl Codegen {
             self.pending_defer_thunks = Vec.new()
             self.scope_var_names = Vec.new()
             self.scope_var_types = Vec.new()
+            self.scope_var_ir_names = Vec.new()
 
             if str_starts_with(fname, "__rad_lambda_") && self.is_lambda_capturing(f_idx) {
                 let caps = self.get_lambda_caps(f_idx)
@@ -738,8 +942,10 @@ impl Codegen {
                 self.allocated_vars.push(String.from_str("argv"))
                 self.scope_var_names.push(String.from_str("argc"))
                 self.scope_var_types.push(String.from_str("i32"))
+                self.scope_var_ir_names.push(String.from_str("argc"))
                 self.scope_var_names.push(String.from_str("argv"))
                 self.scope_var_types.push(String.from_str("*raw *raw u8"))
+                self.scope_var_ir_names.push(String.from_str("argv"))
                 self.fn_allocas.push_str("  %argc.addr = alloca i32, align 4\n")
                 self.fn_allocas.push_str("  store i32 %argc, ptr %argc.addr, align 4\n")
                 self.fn_allocas.push_str("  %argv.addr = alloca ptr, align 8\n")
@@ -756,6 +962,7 @@ impl Codegen {
                     self.allocated_vars.push(String.from_str(pname))
                     self.scope_var_names.push(String.from_str(pname))
                     self.scope_var_types.push(String.from_str(p_ty))
+                    self.scope_var_ir_names.push(String.from_str(pname))
 
                     self.fn_allocas.push_str("  %")
                     self.fn_allocas.push_str(pname)
@@ -1010,6 +1217,7 @@ impl Codegen {
                 self.loop_label_names = Vec.new()
                 self.scope_var_names = Vec.new()
                 self.scope_var_types = Vec.new()
+                self.scope_var_ir_names = Vec.new()
 
                 var ci = 0usize
                 while ci < cap_vars.len {
@@ -1047,6 +1255,11 @@ impl Codegen {
                 }
                 fn_ir.push_str("  ret void\n}\n\n")
                 dti = dti + 1usize
+            }
+
+            if is_async_fn {
+                let async_wrappers = self.emit_async_wrappers(func, fname, self.emit_llvm_type(func.ret_type.as_ptr() as str))
+                fn_ir.push_str(async_wrappers.as_ptr() as str)
             }
 
             f_idx = f_idx + 1usize
@@ -1129,18 +1342,32 @@ impl Codegen {
                     }
                     let sub_id = 1000 + (dfi as i32) * 2
                     let loc_id = sub_id + 1
+                    var f_line = dfn.fn_line
+                    if f_line <= 0i64 { f_line = 1i64 }
+                    let f_line_s = i64_to_str(f_line)
                     full_module.push_str("!")
                     full_module.push_str(int_to_str(sub_id).as_ptr() as str)
                     full_module.push_str(" = distinct !DISubprogram(name: \"")
                     full_module.push_str(dfname)
-                    full_module.push_str("\", scope: !3, file: !3, line: 1, type: !4, scopeLine: 1, spFlags: DISPFlagDefinition, unit: !0)\n")
+                    full_module.push_str("\", scope: !3, file: !3, line: ")
+                    full_module.push_str(f_line_s.as_ptr() as str)
+                    full_module.push_str(", type: !4, scopeLine: ")
+                    full_module.push_str(f_line_s.as_ptr() as str)
+                    full_module.push_str(", spFlags: DISPFlagDefinition, unit: !0)\n")
                     full_module.push_str("!")
                     full_module.push_str(int_to_str(loc_id).as_ptr() as str)
-                    full_module.push_str(" = !DILocation(line: 1, column: 1, scope: !")
+                    full_module.push_str(" = !DILocation(line: ")
+                    full_module.push_str(f_line_s.as_ptr() as str)
+                    full_module.push_str(", column: 1, scope: !")
                     full_module.push_str(int_to_str(sub_id).as_ptr() as str)
                     full_module.push_str(")\n")
                 }
                 dfi = dfi + 1usize
+            }
+            var dli = 0usize
+            while dli < self.debug_locs.len {
+                full_module.push_str(self.debug_locs.ptr[dli].as_ptr() as str)
+                dli = dli + 1usize
             }
         }
         return full_module

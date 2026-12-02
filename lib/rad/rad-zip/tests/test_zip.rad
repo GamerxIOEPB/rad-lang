@@ -1,0 +1,29 @@
+import "../src/lib.rad";
+
+fn main() -> i32 {
+    var zw = ZipWriter::new()
+    var f1: Vec<u8> = Vec.new()
+    f1.push(114u8); f1.push(97u8); f1.push(100u8)
+    zw.add_file("hello.txt", f1)
+
+    var f2: Vec<u8> = Vec.new()
+    f2.push(48u8); f2.push(46u8); f2.push(50u8); f2.push(46u8); f2.push(54u8)
+    zw.add_file("ver.txt", f2)
+
+    let archive = zw.finish()
+    let entries = ZipReader::parse(archive)
+    if entries.len != 2usize {
+        println(f"FAIL: expected 2 zip entries, got {entries.len}")
+        return 1
+    }
+    if entries.ptr[0].data.len != 3usize || entries.ptr[1].data.len != 5usize {
+        println("FAIL: zip entry data size mismatch")
+        return 1
+    }
+    if entries.ptr[0].crc != crc32(entries.ptr[0].data.ptr, entries.ptr[0].data.len) {
+        println("FAIL: zip CRC-32 mismatch")
+        return 1
+    }
+    println("rad-zip tests PASSED")
+    return 0
+}

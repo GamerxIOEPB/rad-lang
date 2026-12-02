@@ -1,0 +1,147 @@
+// ==============================================================================
+// rad-zip — Pure-Rad PKZIP Archive Builder & Extractor
+// ==============================================================================
+
+import std/compress;
+
+fn zip_push_u16_le(var out: Vec<u8>, v: u16) {
+    out.push((v & 0xffu16) as u8)
+    out.push(((v >> 8u16) & 0xffu16) as u8)
+}
+
+fn zip_push_u32_le(var out: Vec<u8>, v: u32) {
+    out.push((v & 0xffu32) as u8)
+    out.push(((v >> 8u32) & 0xffu32) as u8)
+    out.push(((v >> 16u32) & 0xffu32) as u8)
+    out.push(((v >> 24u32) & 0xffu32) as u8)
+}
+
+fn zip_read_u16_le(b: Vec<u8>, off: usize) -> u16 {
+    return (b.ptr[off] as u16) | ((b.ptr[off + 1usize] as u16) << 8u16)
+}
+
+fn zip_read_u32_le(b: Vec<u8>, off: usize) -> u32 {
+    return (b.ptr[off] as u32) |
+           ((b.ptr[off + 1usize] as u32) << 8u32) |
+           ((b.ptr[off + 2usize] as u32) << 16u32) |
+           ((b.ptr[off + 3usize] as u32) << 24u32)
+}
+
+pub struct ZipEntry {
+    pub name: String,
+    pub data: Vec<u8>,
+    pub crc: u32,
+}
+
+pub struct ZipWriter {
+    pub names: Vec<String>,
+    pub payloads: Vec<Vec<u8>>,
+}
+
+impl ZipWriter {
+    pub fn new() -> ZipWriter {
+        return ZipWriter { names: Vec.new(), payloads: Vec.new() }
+    }
+
+    pub fn add_file(var self, name: str, data: Vec<u8>) {
+        self.names.push(String.from_str(name))
+        self.payloads.push(data)
+    }
+
+    pub fn finish(self) -> Vec<u8> {
+        var out: Vec<u8> = Vec.new()
+        var offsets: Vec<u32> = Vec.new()
+        var crcs: Vec<u32> = Vec.new()
+
+        for i in 0usize..self.names.len {
+            let name = self.names.ptr[i]
+            let data = self.payloads.ptr[i]
+            let c = crc32(data.ptr, data.len)
+            offsets.push(out.len as u32)
+            crcs.push(c)
+
+            // Local file header (PK\x03\x04)
+            zip_push_u32_le(out, 0x04034b50u32)
+            zip_push_u16_le(out, 20u16) // version needed
+            zip_push_u16_le(out, 0u16)  // flags
+            zip_push_u16_le(out, 0u16)  // method 0 (STORE)
+            zip_push_u16_le(out, 0u16)  // mod time
+            zip_push_u16_le(out, 0u16)  // mod date
+            zip_push_u32_le(out, c)
+            zip_push_u32_le(out, data.len as u32)
+            zip_push_u32_le(out, data.len as u32)
+            let nlen = name.len()
+            zip_push_u16_le(out, nlen as u16)
+            zip_push_u16_le(out, 0u16)  // extra len
+            let np = name.as_ptr()
+            for ni in 0usize..nlen { out.push(np[ni]) }
+            for di in 0usize..data.len { out.push(data.ptr[di]) }
+        }
+
+        let cd_offset = out.len as u32
+        for i in 0usize..self.names.len {
+            let name = self.names.ptr[i]
+            let data = self.payloads.ptr[i]
+            let nlen = name.len()
+            // Central directory header (PK\x01\x02)
+            zip_push_u32_le(out, 0x02014b50u32)
+            zip_push_u16_le(out, 20u16)
+            zip_push_u16_le(out, 20u16)
+            zip_push_u16_le(out, 0u16)
+            zip_push_u16_le(out, 0u16)
+            zip_push_u16_le(out, 0u16)
+            zip_push_u16_le(out, 0u16)
+            zip_push_u32_le(out, crcs.ptr[i])
+            zip_push_u32_le(out, data.len as u32)
+            zip_push_u32_le(out, data.len as u32)
+            zip_push_u16_le(out, nlen as u16)
+            zip_push_u16_le(out, 0u16)
+            zip_push_u16_le(out, 0u16)
+            zip_push_u16_le(out, 0u16)
+            zip_push_u16_le(out, 0u16)
+            zip_push_u32_le(out, 0u32)
+            zip_push_u32_le(out, offsets.ptr[i])
+            let np = name.as_ptr()
+            for ni in 0usize..nlen { out.push(np[ni]) }
+        }
+        let cd_size = (out.len as u32) - cd_offset
+
+        // End of Central Directory (PK\x05\x06)
+        zip_push_u32_le(out, 0x06054b50u32)
+        zip_push_u16_le(out, 0u16)
+        zip_push_u16_le(out, 0u16)
+        zip_push_u16_le(out, self.names.len as u16)
+        zip_push_u16_le(out, self.names.len as u16)
+        zip_push_u32_le(out, cd_size)
+        zip_push_u32_le(out, cd_offset)
+        zip_push_u16_le(out, 0u16)
+        return out
+    }
+}
+
+pub struct ZipReader {}
+
+impl ZipReader {
+    pub fn parse(bytes: Vec<u8>) -> Vec<ZipEntry> {
+        var entries: Vec<ZipEntry> = Vec.new()
+        var pos: usize = 0usize
+        while pos + 30usize <= bytes.len {
+            let sig = zip_read_u32_le(bytes, pos)
+            if sig != 0x04034b50u32 { break }
+            let crc = zip_read_u32_le(bytes, pos + 14usize)
+            let comp_sz = zip_read_u32_le(bytes, pos + 18usize) as usize
+            let nlen = zip_read_u16_le(bytes, pos + 26usize) as usize
+            let elen = zip_read_u16_le(bytes, pos + 28usize) as usize
+            pos += 30usize
+            if pos + nlen + elen + comp_sz > bytes.len { break }
+            var name = String.new()
+            for ni in 0usize..nlen { name.push_byte(bytes.ptr[pos + ni]) }
+            pos += nlen + elen
+            var data: Vec<u8> = Vec.new()
+            for di in 0usize..comp_sz { data.push(bytes.ptr[pos + di]) }
+            pos += comp_sz
+            entries.push(ZipEntry { name: name, data: data, crc: crc })
+        }
+        return entries
+    }
+}

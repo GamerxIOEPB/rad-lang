@@ -19,10 +19,19 @@ pub struct WasmFuncBody {
     pub code: Vec<u8>,
 }
 
+pub struct WasmDataSeg {
+    pub offset: usize,
+    pub data: Vec<u8>,
+}
+
 pub struct WasmModule {
     pub types: Vec<WasmFuncType>,
     pub funcs: Vec<WasmFuncBody>,
     pub exports: Vec<WasmExport>,
+    pub globals: Vec<i64>,
+    pub data_segs: Vec<WasmDataSeg>,
+    pub init_pages: usize,
+    pub import_func_count: usize,
     pub init_mem: Vec<u8>,
     pub valid: bool,
 }
@@ -95,6 +104,10 @@ impl WasmModule {
         var func_type_idxs: Vec<usize> = Vec.new()
         var funcs: Vec<WasmFuncBody> = Vec.new()
         var exports: Vec<WasmExport> = Vec.new()
+        var globals: Vec<i64> = Vec.new()
+        var data_segs: Vec<WasmDataSeg> = Vec.new()
+        var init_pages: usize = 1usize
+        var import_func_count: usize = 0usize
         let init_mem: Vec<u8> = Vec.new()
 
         var pos: usize = 8usize
@@ -117,6 +130,32 @@ impl WasmModule {
                     cur = rc.next + (rc.val as usize)
                     types.push(WasmFuncType { param_count: pc.val as usize, result_count: rc.val as usize })
                 }
+            } else if sec_id == 2u8 { // Import section
+                let cnt = wasm_read_uleb(bytes, pos)
+                var cur = cnt.next
+                for _i in 0usize..(cnt.val as usize) {
+                    let ml = wasm_read_uleb(bytes, cur)
+                    cur = ml.next + (ml.val as usize)
+                    let nl = wasm_read_uleb(bytes, cur)
+                    cur = nl.next + (nl.val as usize)
+                    let kind = bytes.ptr[cur]
+                    cur += 1usize
+                    if kind == 0u8 {
+                        import_func_count += 1usize
+                        let ti = wasm_read_uleb(bytes, cur); cur = ti.next
+                    } else if kind == 1u8 {
+                        cur += 1usize
+                        let fl = bytes.ptr[cur]; cur += 1usize
+                        let mn = wasm_read_uleb(bytes, cur); cur = mn.next
+                        if (fl & 1u8) != 0u8 { let mx = wasm_read_uleb(bytes, cur); cur = mx.next }
+                    } else if kind == 2u8 {
+                        let fl = bytes.ptr[cur]; cur += 1usize
+                        let mn = wasm_read_uleb(bytes, cur); cur = mn.next
+                        if (fl & 1u8) != 0u8 { let mx = wasm_read_uleb(bytes, cur); cur = mx.next }
+                    } else if kind == 3u8 {
+                        cur += 2usize
+                    }
+                }
             } else if sec_id == 3u8 { // Function section
                 let cnt = wasm_read_uleb(bytes, pos)
                 var cur = cnt.next
@@ -124,6 +163,33 @@ impl WasmModule {
                     let ti = wasm_read_uleb(bytes, cur)
                     cur = ti.next
                     func_type_idxs.push(ti.val as usize)
+                }
+            } else if sec_id == 5u8 { // Memory section
+                let cnt = wasm_read_uleb(bytes, pos)
+                var cur = cnt.next
+                if cnt.val > 0u64 {
+                    let fl = bytes.ptr[cur]; cur += 1usize
+                    let mn = wasm_read_uleb(bytes, cur)
+                    if (mn.val as usize) > init_pages { init_pages = mn.val as usize }
+                    let _u = fl
+                }
+            } else if sec_id == 6u8 { // Global section
+                let cnt = wasm_read_uleb(bytes, pos)
+                var cur = cnt.next
+                for _i in 0usize..(cnt.val as usize) {
+                    let _vt = bytes.ptr[cur]; cur += 1usize
+                    let _mut = bytes.ptr[cur]; cur += 1usize
+                    var gval: i64 = 0i64
+                    while cur < sec_end {
+                        let iop = bytes.ptr[cur]; cur += 1usize
+                        if iop == 0x0bu8 { break }
+                        if iop == 0x41u8 || iop == 0x42u8 {
+                            let sv = wasm_read_sleb(bytes, cur)
+                            gval = sv.val
+                            cur = sv.next
+                        }
+                    }
+                    globals.push(gval)
                 }
             } else if sec_id == 7u8 { // Export section
                 let cnt = wasm_read_uleb(bytes, pos)
@@ -167,6 +233,32 @@ impl WasmModule {
                     funcs.push(WasmFuncBody { type_idx: t_idx, local_count: extra_locals, code: code })
                     cur = body_end
                 }
+            } else if sec_id == 11u8 { // Data section
+                let cnt = wasm_read_uleb(bytes, pos)
+                var cur = cnt.next
+                for _i in 0usize..(cnt.val as usize) {
+                    let mode = wasm_read_uleb(bytes, cur); cur = mode.next
+                    if mode.val == 0u64 {
+                        var off: usize = 0usize
+                        while cur < sec_end {
+                            let iop = bytes.ptr[cur]; cur += 1usize
+                            if iop == 0x0bu8 { break }
+                            if iop == 0x41u8 || iop == 0x42u8 {
+                                let sv = wasm_read_sleb(bytes, cur)
+                                off = sv.val as usize
+                                cur = sv.next
+                            }
+                        }
+                        let dlen = wasm_read_uleb(bytes, cur); cur = dlen.next
+                        var db: Vec<u8> = Vec.new()
+                        for _di in 0usize..(dlen.val as usize) {
+                            if cur < sec_end { db.push(bytes.ptr[cur]); cur += 1usize }
+                        }
+                        data_segs.push(WasmDataSeg { offset: off, data: db })
+                    } else {
+                        break
+                    }
+                }
             }
             pos = sec_end
         }
@@ -175,6 +267,10 @@ impl WasmModule {
             types: types,
             funcs: funcs,
             exports: exports,
+            globals: globals,
+            data_segs: data_segs,
+            init_pages: init_pages,
+            import_func_count: import_func_count,
             init_mem: init_mem,
             valid: true,
         })
@@ -184,15 +280,33 @@ impl WasmModule {
 pub struct WasmVm {
     pub module: WasmModule,
     pub memory: Vec<u8>,
+    pub globals: Vec<i64>,
 }
 
 impl WasmVm {
     pub fn instantiate(mod_val: WasmModule) -> WasmVm {
+        var pages = mod_val.init_pages
+        if pages < 1usize { pages = 1usize }
+        if pages > 64usize { pages = 64usize }
+        let total_bytes = pages * 65536usize
         var vmem: Vec<u8> = Vec.new()
-        for _i in 0usize..65536usize {
+        for _i in 0usize..total_bytes {
             vmem.push(0u8)
         }
-        return WasmVm { module: mod_val, memory: vmem }
+        for si in 0usize..mod_val.data_segs.len {
+            let seg = mod_val.data_segs.ptr[si]
+            for di in 0usize..seg.data.len {
+                let addr = seg.offset + di
+                if addr < vmem.len {
+                    vmem.ptr[addr] = seg.data.ptr[di]
+                }
+            }
+        }
+        var vglob: Vec<i64> = Vec.new()
+        for gi in 0usize..mod_val.globals.len {
+            vglob.push(mod_val.globals.ptr[gi])
+        }
+        return WasmVm { module: mod_val, memory: vmem, globals: vglob }
     }
 
     pub fn call(var self, name: str, args: Vec<i64>) -> Option<i64> {
@@ -206,10 +320,14 @@ impl WasmVm {
                 break
             }
         }
-        if !found || f_idx >= self.module.funcs.len {
+        if !found || f_idx < self.module.import_func_count {
             return Option::None
         }
-        return Option::Some(self.exec_func(f_idx, args, 0usize))
+        let body_idx = f_idx - self.module.import_func_count
+        if body_idx >= self.module.funcs.len {
+            return Option::None
+        }
+        return Option::Some(self.exec_func(body_idx, args, 0usize))
     }
 
     fn exec_func(var self, f_idx: usize, args: Vec<i64>, depth: usize) -> i64 {
@@ -349,6 +467,20 @@ impl WasmVm {
                 let idx = wasm_read_uleb(code, pc); pc = idx.next
                 let v = stack.ptr[stack.len - 1usize]
                 locals.ptr[idx.val as usize] = v
+            } else if op == 0x23u8 { // global.get
+                let idx = wasm_read_uleb(code, pc); pc = idx.next
+                let gi = idx.val as usize
+                if gi < self.globals.len { stack.push(self.globals.ptr[gi]) } else { stack.push(0i64) }
+            } else if op == 0x24u8 { // global.set
+                let idx = wasm_read_uleb(code, pc); pc = idx.next
+                let v = stack.pop() ?? 0i64
+                let gi = idx.val as usize
+                if gi < self.globals.len { self.globals.ptr[gi] = v }
+            } else if op == 0x1bu8 { // select
+                let c = stack.pop() ?? 0i64
+                let b = stack.pop() ?? 0i64
+                let a = stack.pop() ?? 0i64
+                if c != 0i64 { stack.push(a) } else { stack.push(b) }
             } else if op == 0x28u8 { // i32.load
                 let _al = wasm_read_uleb(code, pc); let off = wasm_read_uleb(code, _al.next); pc = off.next
                 let addr = ((stack.pop() ?? 0i64) + (off.val as i64)) as usize
@@ -375,9 +507,12 @@ impl WasmVm {
             else if op == 0x6bu8 || op == 0x7du8 { let b = stack.pop() ?? 0i64; let a = stack.pop() ?? 0i64; stack.push(a - b) }
             else if op == 0x6cu8 || op == 0x7eu8 { let b = stack.pop() ?? 0i64; let a = stack.pop() ?? 0i64; stack.push(a * b) }
             else if op == 0x6du8 || op == 0x7fu8 { let b = stack.pop() ?? 1i64; let a = stack.pop() ?? 0i64; stack.push(a / b) }
-            else if op == 0x71u8 { let b = stack.pop() ?? 0i64; let a = stack.pop() ?? 0i64; stack.push(a & b) }
-            else if op == 0x72u8 { let b = stack.pop() ?? 0i64; let a = stack.pop() ?? 0i64; stack.push(a | b) }
-            else if op == 0x73u8 { let b = stack.pop() ?? 0i64; let a = stack.pop() ?? 0i64; stack.push(a ^ b) }
+            else if op == 0x71u8 || op == 0x83u8 { let b = stack.pop() ?? 0i64; let a = stack.pop() ?? 0i64; stack.push(a & b) }
+            else if op == 0x72u8 || op == 0x84u8 { let b = stack.pop() ?? 0i64; let a = stack.pop() ?? 0i64; stack.push(a | b) }
+            else if op == 0x73u8 || op == 0x85u8 { let b = stack.pop() ?? 0i64; let a = stack.pop() ?? 0i64; stack.push(a ^ b) }
+            else if op == 0x74u8 || op == 0x86u8 { let b = stack.pop() ?? 0i64; let a = stack.pop() ?? 0i64; stack.push(a << b) }
+            else if op == 0x75u8 || op == 0x87u8 { let b = stack.pop() ?? 0i64; let a = stack.pop() ?? 0i64; stack.push(a >> b) }
+            else if op == 0xa7u8 || op == 0xacu8 || op == 0xadu8 { }
         }
         return stack.pop() ?? 0i64
     }

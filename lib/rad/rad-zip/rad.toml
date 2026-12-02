@@ -1,0 +1,9 @@
+[package]
+name = "rad-zip"
+version = "0.1.0"
+edition = "2026"
+description = "Pure-Rad PKZIP archive builder and extractor with CRC-32 verification"
+license = "MIT"
+min_rad_version = "0.2.6"
+
+[dependencies]

@@ -321,6 +321,11 @@ pub fn cmd_test(argc: i32, argv: *raw *raw u8, argv0: str) -> i32 {
     var i = 2
     while i < argc {
         let arg = argv[i] as str
+        if str_eq(arg, "--filter") && i + 1 < argc {
+            filter_str = argv[i + 1] as str
+            i = i + 2
+            continue
+        }
         if str_eq(arg, "--junit") && i + 1 < argc {
             junit_path = argv[i + 1] as str
             i = i + 2

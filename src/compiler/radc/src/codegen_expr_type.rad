@@ -63,6 +63,21 @@ impl Codegen {
         if k == EXPR_TRY || k == EXPR_AWAIT {
             return self.is_expr_float(ep[id].left)
         }
+        if k == EXPR_BLOCK {
+            if ep[id].right != 0usize {
+                return self.is_expr_float(ep[id].right)
+            }
+            return false
+        }
+        if k == EXPR_IF {
+            if self.is_expr_float(ep[id].right) {
+                return true
+            }
+            if ep[id].args.len > 0usize && ep[id].args.ptr[0usize] != 0usize {
+                return self.is_expr_float(ep[id].args.ptr[0usize])
+            }
+            return false
+        }
         if k == EXPR_FIELD_ACCESS {
             let fname = ep[id].field_name.as_ptr() as str
             let fname_p = fname as *raw u8
@@ -205,6 +220,21 @@ impl Codegen {
             let vname = ep[id].str_val.as_ptr() as str
             let ty = self.get_var_type(vname)
             return str_eq(ty, "float")
+        }
+        if k == EXPR_BLOCK {
+            if ep[id].right != 0usize {
+                return self.is_expr_f32(ep[id].right)
+            }
+            return false
+        }
+        if k == EXPR_IF {
+            if self.is_expr_f32(ep[id].right) {
+                return true
+            }
+            if ep[id].args.len > 0usize && ep[id].args.ptr[0usize] != 0usize {
+                return self.is_expr_f32(ep[id].args.ptr[0usize])
+            }
+            return false
         }
         if k == EXPR_CAST {
             let tgt = ep[id].target_type.as_ptr() as str
@@ -514,7 +544,49 @@ impl Codegen {
             return false
         }
         if k == EXPR_AWAIT {
-            return self.is_expr_ptr(ep[id].left)
+            let inner = ep[id].left
+            if ep[inner].kind == EXPR_CALL {
+                let cid = ep[inner].left
+                if ep[cid].kind == EXPR_IDENT {
+                    let cname = ep[cid].str_val.as_ptr() as str
+                    if self.is_fn_async(cname) {
+                        return str_eq(self.get_func_ret_type(cname), "ptr")
+                    }
+                }
+            }
+            if ep[inner].kind == EXPR_IDENT {
+                let raw_t = self.get_raw_var_type(ep[inner].str_val.as_ptr() as str)
+                if str_starts_with(raw_t, "async_task<") {
+                    let plen = str_len(raw_t)
+                    if plen > 12usize {
+                        var sub = String.new()
+                        let cp = raw_t as *raw u8
+                        var ci = 11usize
+                        while ci < plen - 1usize {
+                            sub.push_byte(cp[ci])
+                            ci = ci + 1usize
+                        }
+                        sub.push_byte(0u8)
+                        return str_eq(self.emit_llvm_type(sub.as_ptr() as str), "ptr")
+                    }
+                }
+            }
+            return self.is_expr_ptr(inner)
+        }
+        if k == EXPR_BLOCK {
+            if ep[id].right != 0usize {
+                return self.is_expr_ptr(ep[id].right)
+            }
+            return false
+        }
+        if k == EXPR_IF {
+            if self.is_expr_ptr(ep[id].right) {
+                return true
+            }
+            if ep[id].args.len > 0usize && ep[id].args.ptr[0usize] != 0usize {
+                return self.is_expr_ptr(ep[id].args.ptr[0usize])
+            }
+            return false
         }
         if k == EXPR_CALL {
             let callee_id = ep[id].left
@@ -534,6 +606,9 @@ impl Codegen {
                     if str_eq(lt, "ptr") {
                         return true
                     }
+                }
+                if self.is_fn_async(fname) {
+                    return true
                 }
                 if str_eq(self.get_func_ret_type(fname), "ptr") {
                     return true
@@ -743,6 +818,21 @@ impl Codegen {
         if k == EXPR_FSTRING {
             return true
         }
+        if k == EXPR_BLOCK {
+            if ep[expr_id].right != 0usize {
+                return self.is_expr_string_obj(ep[expr_id].right)
+            }
+            return false
+        }
+        if k == EXPR_IF {
+            if self.is_expr_string_obj(ep[expr_id].right) {
+                return true
+            }
+            if ep[expr_id].args.len > 0usize && ep[expr_id].args.ptr[0usize] != 0usize {
+                return self.is_expr_string_obj(ep[expr_id].args.ptr[0usize])
+            }
+            return false
+        }
         if k == EXPR_BINARY && ep[expr_id].op == TOK_QUESTIONQUESTION {
             return self.is_expr_string_obj(ep[expr_id].right)
         }
@@ -821,6 +911,21 @@ impl Codegen {
         let k = ep[expr_id].kind
         if k == EXPR_STR {
             return true
+        }
+        if k == EXPR_BLOCK {
+            if ep[expr_id].right != 0usize {
+                return self.is_expr_str_type(ep[expr_id].right)
+            }
+            return false
+        }
+        if k == EXPR_IF {
+            if self.is_expr_str_type(ep[expr_id].right) {
+                return true
+            }
+            if ep[expr_id].args.len > 0usize && ep[expr_id].args.ptr[0usize] != 0usize {
+                return self.is_expr_str_type(ep[expr_id].args.ptr[0usize])
+            }
+            return false
         }
         if k == EXPR_IDENT {
             let vname = ep[expr_id].str_val.as_ptr() as str

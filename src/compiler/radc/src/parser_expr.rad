@@ -47,6 +47,79 @@ impl Parser {
         return 0
     }
 
+    fn parse_block_expr(var self) -> usize {
+        let blk_l = self.cur_tok_line()
+        let blk_c = self.cur_tok_col()
+        self.expect_tok(TOK_LBRACE, "{")
+        var stmts_list: Vec<usize> = Vec.new()
+        var tail_expr = 0usize
+        while self.peek_kind() != TOK_RBRACE && self.peek_kind() != TOK_EOF {
+            if self.peek_kind() == TOK_SEMI {
+                self.advance()
+                continue
+            }
+            let st_id = self.parse_stmt()
+            if st_id != 0usize {
+                let prev_is_semi = self.pos > 0usize && self.tokens.ptr[self.pos - 1usize].kind == TOK_SEMI
+                if self.peek_kind() == TOK_RBRACE && self.stmts.ptr[st_id].kind == STMT_EXPR && !prev_is_semi {
+                    tail_expr = self.stmts.ptr[st_id].expr_id
+                    break
+                }
+                stmts_list.push(st_id)
+            }
+            if self.peek_kind() == TOK_EOF {
+                break
+            }
+        }
+        self.expect_tok(TOK_RBRACE, "}")
+        return self.add_expr(Expr {
+            kind: EXPR_BLOCK,
+            op: 0,
+            int_val: 0i64,
+            str_val: String.new(),
+            target_type: String.new(),
+            left: 0usize,
+            right: tail_expr,
+            args: stmts_list,
+            field_name: String.new(),
+            expr_line: blk_l,
+            expr_col: blk_c,
+        })
+    }
+
+    fn parse_if_expr(var self) -> usize {
+        let cur_l = self.cur_tok_line()
+        let cur_c = self.cur_tok_col()
+        self.advance() // skip 'if'
+        let cond_e = self.parse_expr(0)
+        let then_e = self.parse_block_expr()
+        var else_e = 0usize
+        if self.match_tok(TOK_ELSE) {
+            if self.peek_kind() == TOK_IF {
+                else_e = self.parse_if_expr()
+            } else {
+                else_e = self.parse_block_expr()
+            }
+        } else {
+            self.report_error("E0014", "if expression requires an 'else' branch when used as a value", cur_l, cur_c)
+        }
+        var branch_args: Vec<usize> = Vec.new()
+        branch_args.push(else_e)
+        return self.add_expr(Expr {
+            kind: EXPR_IF,
+            op: 0,
+            int_val: 0i64,
+            str_val: String.new(),
+            target_type: String.new(),
+            left: cond_e,
+            right: then_e,
+            args: branch_args,
+            field_name: String.new(),
+            expr_line: cur_l,
+            expr_col: cur_c,
+        })
+    }
+
     fn parse_fstring_expr(var self, raw_text: String, start_line: i64, start_col: i64) -> usize {
         let p_raw: *raw u8 = raw_text.as_ptr()
         let raw_len = str_len(p_raw as str)
@@ -367,6 +440,7 @@ impl Parser {
             has_body: true,
             source_id: self.current_source_id,
             default_exprs: Vec.new(),
+            fn_line: tok_l,
         })
 
         return self.add_expr(Expr {
@@ -666,28 +740,10 @@ impl Parser {
             return 0usize
         }
         if k == TOK_IF {
-            let cur_l = self.cur_tok_line()
-            let cur_c = self.cur_tok_col()
-            var msg = String.new()
-            msg.push_str("unexpected 'if' in expression: Rad does not support if-expressions; use an 'if' statement to assign to a variable")
-            self.report_error("E0014", msg.as_ptr() as str, cur_l, cur_c)
-            self.advance()
-            let _cond = self.parse_expr(0)
-            if self.peek_kind() == TOK_LBRACE {
-                self.advance()
-                let _then = self.parse_block_stmts()
-                self.expect_tok(TOK_RBRACE, "}")
-            }
-            if self.match_tok(TOK_ELSE) {
-                if self.peek_kind() == TOK_IF {
-                    let _dummy = self.parse_primary()
-                } else if self.peek_kind() == TOK_LBRACE {
-                    self.advance()
-                    let _else = self.parse_block_stmts()
-                    self.expect_tok(TOK_RBRACE, "}")
-                }
-            }
-            return 0usize
+            return self.parse_if_expr()
+        }
+        if k == TOK_LBRACE {
+            return self.parse_block_expr()
         }
         if k != TOK_EOF {
             let cur_l = self.cur_tok_line()

@@ -1,0 +1,50 @@
+import "../src/lib.rad";
+
+fn diff_test_has(hay: str, ndl: str) -> bool {
+    let hp = hay as *raw u8
+    let np = ndl as *raw u8
+    var hl = 0usize
+    while hp[hl] != 0u8 { hl += 1usize }
+    var nl = 0usize
+    while np[nl] != 0u8 { nl += 1usize }
+    if nl == 0usize { return true }
+    if nl > hl { return false }
+    var i = 0usize
+    while i + nl <= hl {
+        var j = 0usize
+        var ok = true
+        while j < nl {
+            if hp[i + j] != np[j] { ok = false; break }
+            j += 1usize
+        }
+        if ok { return true }
+        i += 1usize
+    }
+    return false
+}
+
+fn main() -> i32 {
+    let old_s = "alpha\nbeta\ngamma\ndelta"
+    let new_s = "alpha\nbeta2\ngamma\nepsilon"
+    let ops = compute_line_diff(old_s, new_s)
+    var eq_cnt = 0usize
+    var del_cnt = 0usize
+    var ins_cnt = 0usize
+    for i in 0usize..ops.len {
+        if ops.ptr[i].kind == DIFF_EQUAL { eq_cnt += 1usize }
+        else if ops.ptr[i].kind == DIFF_DELETE { del_cnt += 1usize }
+        else { ins_cnt += 1usize }
+    }
+    if eq_cnt != 2usize || del_cnt != 2usize || ins_cnt != 2usize {
+        println(f"FAIL: eq={eq_cnt} del={del_cnt} ins={ins_cnt}")
+        return 1
+    }
+    let uni = format_unified("a.txt", "b.txt", old_s, new_s)
+    let us = uni.as_ptr() as str
+    if !diff_test_has(us, "-beta") || !diff_test_has(us, "+beta2") || !diff_test_has(us, "+epsilon") {
+        println("FAIL: unified output")
+        return 1
+    }
+    println("rad-diff tests PASSED")
+    return 0
+}

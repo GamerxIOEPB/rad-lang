@@ -62,11 +62,12 @@ impl Codegen {
                 continue
             }
 
+            let ir_drop_var = self.get_var_ir_name(vname)
             let inst_ptr = self.alloc_ssa()
             self.ir.push_str("  %")
             self.ir.push_str(int_to_str(inst_ptr).as_ptr() as str)
             self.ir.push_str(" = load ptr, ptr %")
-            self.ir.push_str(vname)
+            self.ir.push_str(ir_drop_var)
             self.ir.push_str(".addr, align 8\n")
 
             let check_null = self.alloc_ssa()
@@ -92,7 +93,7 @@ impl Codegen {
             self.ir.push_str(int_to_str(inst_ptr).as_ptr() as str)
             self.ir.push_str(")\n")
             self.ir.push_str("  store ptr null, ptr %")
-            self.ir.push_str(vname)
+            self.ir.push_str(ir_drop_var)
             self.ir.push_str(".addr, align 8\n")
             self.ir.push_str("  br label %drop.")
             self.ir.push_str(int_to_str(cont_lbl).as_ptr() as str)
@@ -142,8 +143,10 @@ impl Codegen {
                     self.parser.report_error_for_source(diag_source_id_5, "E0023", err.as_ptr() as str, sp[stmt_id].stmt_line, sp[stmt_id].stmt_col)
                 }
                 var r = self.emit_expr(init_expr)
+                let ir_name_s = self.resolve_stmt_ir_name(vname, stmt_id)
                 self.scope_var_names.push(String.from_str(vname))
                 self.scope_var_types.push(String.from_str(raw_ty))
+                self.scope_var_ir_names.push(ir_name_s)
                 if str_starts_with(raw_ty, "dyn ") {
                     let target_trait = (raw_ty as usize + 4usize) as str
                     let src_struct = self.get_expr_struct_name(init_expr)
@@ -344,6 +347,7 @@ impl Codegen {
                     self.ir.push_str(" to i32\n")
                     r = cvt
                 }
+                let ir_vname = self.get_var_ir_name(vname)
                 if r == 0 {
                     self.ir.push_str("  store ")
                     self.ir.push_str(llvm_ty)
@@ -354,7 +358,7 @@ impl Codegen {
                     } else {
                         self.ir.push_str(" 0, ptr %")
                     }
-                    self.ir.push_str(vname)
+                    self.ir.push_str(ir_vname)
                     self.ir.push_str(".addr, align 8\n")
                 } else {
                     self.ir.push_str("  store ")
@@ -362,7 +366,7 @@ impl Codegen {
                     self.ir.push_str(" %")
                     self.ir.push_str(int_to_str(r).as_ptr() as str)
                     self.ir.push_str(", ptr %")
-                    self.ir.push_str(vname)
+                    self.ir.push_str(ir_vname)
                     self.ir.push_str(".addr, align 8\n")
                 }
             }
@@ -375,8 +379,10 @@ impl Codegen {
                 self.active_drops_type.push(String.from_str(raw_drop_ty))
             }
             if sp[stmt_id].expr_id == 0usize {
+                let ir_name_s = self.resolve_stmt_ir_name(vname, stmt_id)
                 self.scope_var_names.push(String.from_str(vname))
                 self.scope_var_types.push(String.from_str(sp[stmt_id].type_name.as_ptr() as str))
+                self.scope_var_ir_names.push(ir_name_s)
             }
         } else if k == STMT_ASSIGN {
             let vname = sp[stmt_id].name.as_ptr() as str
@@ -551,6 +557,7 @@ impl Codegen {
                 self.ir.push_str(" to i32\n")
                 r = cvt
             }
+            let ir_vname = self.get_var_ir_name(vname)
             if r == 0 {
                 self.ir.push_str("  store ")
                 self.ir.push_str(llvm_ty)
@@ -561,7 +568,7 @@ impl Codegen {
                 } else {
                     self.ir.push_str(" 0, ptr %")
                 }
-                self.ir.push_str(vname)
+                self.ir.push_str(ir_vname)
                 self.ir.push_str(".addr, align 8\n")
             } else {
                 self.ir.push_str("  store ")
@@ -569,7 +576,7 @@ impl Codegen {
                 self.ir.push_str(" %")
                 self.ir.push_str(int_to_str(r).as_ptr() as str)
                 self.ir.push_str(", ptr %")
-                self.ir.push_str(vname)
+                self.ir.push_str(ir_vname)
                 self.ir.push_str(".addr, align 8\n")
             }
             var raw_drop_ty = self.get_raw_var_type(vname)
@@ -700,11 +707,12 @@ impl Codegen {
                     arr_reg = cvt
                 }
             } else {
+                let ir_vname = self.get_var_ir_name(vname)
                 arr_reg = self.alloc_ssa()
                 self.ir.push_str("  %")
                 self.ir.push_str(int_to_str(arr_reg).as_ptr() as str)
                 self.ir.push_str(" = load ptr, ptr %")
-                self.ir.push_str(vname)
+                self.ir.push_str(ir_vname)
                 self.ir.push_str(".addr, align 8\n")
             }
 
@@ -914,11 +922,12 @@ impl Codegen {
             var val_reg = self.emit_expr(val_expr)
 
             var f_idx = -1i64
+            var s_type: str = ""
             let fname_p = fname as *raw u8
             if str_len(fname) > 0usize && fname_p[0] >= 48u8 && fname_p[0] <= 57u8 {
                 f_idx = parse_int(fname)
             } else {
-                let s_type = self.get_expr_struct_name(recv_expr)
+                s_type = self.get_expr_struct_name(recv_expr)
                 if str_len(s_type) > 0usize {
                     var si = 0usize
                     while si < self.parser.structs.len {
@@ -1192,7 +1201,10 @@ impl Codegen {
                 self.emit_drops_from(0usize, skip_vname)
                 let ret_ty = self.current_ret_type.as_ptr() as str
                 if str_eq(ret_ty, "void") {
-                    self.ir.push_str("  ret void\n")
+                    let dbg = self.dbg_suffix(sp[stmt_id].stmt_line, sp[stmt_id].stmt_col)
+                    self.ir.push_str("  ret void")
+                    self.ir.push_str(dbg.as_ptr() as str)
+                    self.ir.push_str("\n")
                 } else if str_eq(ret_ty, "i32") {
                     var ret_cur_r = r
                     if self.is_expr_ptr(sp[stmt_id].expr_id) {
@@ -1221,8 +1233,10 @@ impl Codegen {
                     self.ir.push_str(" = trunc i64 %")
                     self.ir.push_str(int_to_str(ret_cur_r).as_ptr() as str)
                     self.ir.push_str(" to i32\n")
+                    let dbg = self.dbg_suffix(sp[stmt_id].stmt_line, sp[stmt_id].stmt_col)
                     self.ir.push_str("  ret i32 %")
                     self.ir.push_str(int_to_str(tr).as_ptr() as str)
+                    self.ir.push_str(dbg.as_ptr() as str)
                     self.ir.push_str("\n")
                 } else if str_eq(ret_ty, "ptr") {
                     var final_reg = r + 0
@@ -1350,7 +1364,7 @@ impl Codegen {
                     self.ir.push_str(", i32 0, i64 ")
                     self.ir.push_str(int_to_str(ci as i32).as_ptr() as str)
                     self.ir.push_str("\n  store ptr %")
-                    self.ir.push_str(cname)
+                    self.ir.push_str(self.get_var_ir_name(cname))
                     self.ir.push_str(".addr, ptr %")
                     self.ir.push_str(int_to_str(gep_ssa).as_ptr() as str)
                     self.ir.push_str(", align 8\n")
@@ -1375,6 +1389,21 @@ impl Codegen {
         }
     }
 
+    fn resolve_stmt_ir_name(self, vname: str, stmt_id: usize) -> String {
+        var cand = String.from_str(vname)
+        cand.push_str("__s")
+        cand.push_str(int_to_str(stmt_id as i32).as_ptr() as str)
+        let cand_s = cand.as_ptr() as str
+        var i = 0usize
+        while i < self.allocated_vars.len {
+            if str_eq(self.allocated_vars.ptr[i].as_ptr() as str, cand_s) {
+                return cand
+            }
+            i = i + 1usize
+        }
+        return String.from_str(vname)
+    }
+
     fn allocate_local_var(var self, name: str) {
         var found = false
         var i = 0usize
@@ -1396,13 +1425,100 @@ impl Codegen {
         }
     }
 
+    fn allocate_local_var_for_stmt(var self, name: str, stmt_id: usize) {
+        var found = false
+        var i = 0usize
+        while i < self.allocated_vars.len {
+            if str_eq(self.allocated_vars.ptr[i].as_ptr() as str, name) {
+                found = true
+                break
+            }
+            i = i + 1usize
+        }
+        if !found {
+            self.allocate_local_var(name)
+            return
+        }
+        var sname = String.from_str(name)
+        sname.push_str("__s")
+        sname.push_str(int_to_str(stmt_id as i32).as_ptr() as str)
+        let sname_s = sname.as_ptr() as str
+        self.allocated_vars.push(String.from_str(sname_s))
+        let sp = self.parser.stmts.ptr
+        let explicit_ty = sp[stmt_id].type_name.as_ptr() as str
+        var llvm_ty = "i64"
+        if str_len(explicit_ty) > 0usize {
+            llvm_ty = self.emit_llvm_type(explicit_ty)
+        } else if sp[stmt_id].expr_id != 0usize {
+            if self.is_expr_ptr(sp[stmt_id].expr_id) {
+                llvm_ty = "ptr"
+            } else if self.is_expr_float(sp[stmt_id].expr_id) {
+                if self.is_expr_f32(sp[stmt_id].expr_id) {
+                    llvm_ty = "float"
+                } else {
+                    llvm_ty = "double"
+                }
+            }
+        }
+        self.fn_allocas.push_str("  %")
+        self.fn_allocas.push_str(sname_s)
+        self.fn_allocas.push_str(".addr = alloca ")
+        self.fn_allocas.push_str(llvm_ty)
+        self.fn_allocas.push_str(", align 8\n")
+    }
+
+    fn collect_allocas_expr(var self, expr_id: usize) {
+        if expr_id == 0usize || expr_id >= self.parser.exprs.len {
+            return
+        }
+        let ep = self.parser.exprs.ptr
+        let k = ep[expr_id].kind
+        if k == EXPR_BLOCK {
+            var bi = 0usize
+            while bi < ep[expr_id].args.len {
+                self.collect_allocas_stmt(ep[expr_id].args.ptr[bi])
+                bi = bi + 1usize
+            }
+            self.collect_allocas_expr(ep[expr_id].right)
+        } else if k == EXPR_IF {
+            self.fn_allocas.push_str("  %__if_res_")
+            self.fn_allocas.push_str(int_to_str(expr_id as i32).as_ptr() as str)
+            self.fn_allocas.push_str(".addr = alloca i64, align 8\n")
+            self.collect_allocas_expr(ep[expr_id].left)
+            self.collect_allocas_expr(ep[expr_id].right)
+            if ep[expr_id].args.len > 0usize {
+                self.collect_allocas_expr(ep[expr_id].args.ptr[0usize])
+            }
+        } else if k == EXPR_BINARY || k == EXPR_INDEX || k == EXPR_RANGE {
+            self.collect_allocas_expr(ep[expr_id].left)
+            self.collect_allocas_expr(ep[expr_id].right)
+        } else if k == EXPR_UNARY || k == EXPR_CAST || k == EXPR_FIELD_ACCESS || k == EXPR_TRY || k == EXPR_AWAIT {
+            self.collect_allocas_expr(ep[expr_id].left)
+        } else if k == EXPR_CALL || k == EXPR_METHOD_CALL || k == EXPR_ARRAY_LITERAL || k == EXPR_TUPLE || k == EXPR_FSTRING {
+            self.collect_allocas_expr(ep[expr_id].left)
+            self.collect_allocas_expr(ep[expr_id].right)
+            var ai = 0usize
+            while ai < ep[expr_id].args.len {
+                self.collect_allocas_expr(ep[expr_id].args.ptr[ai])
+                ai = ai + 1usize
+            }
+        }
+    }
+
     fn collect_allocas_stmt(var self, stmt_id: usize) {
         let sp = self.parser.stmts.ptr
         let k = sp[stmt_id].kind
         if k == STMT_LET || k == STMT_VAR {
             let vname = sp[stmt_id].name.as_ptr() as str
-            self.allocate_local_var(vname)
+            self.allocate_local_var_for_stmt(vname, stmt_id)
+            self.collect_allocas_expr(sp[stmt_id].expr_id)
+        } else if k == STMT_ASSIGN || k == STMT_ASSIGN_INDEX || k == STMT_ASSIGN_FIELD || k == STMT_RETURN || k == STMT_EXPR {
+            self.collect_allocas_expr(sp[stmt_id].expr_id)
+            if k == STMT_ASSIGN_INDEX {
+                self.collect_allocas_expr(sp[stmt_id].index_expr)
+            }
         } else if k == STMT_IF {
+            self.collect_allocas_expr(sp[stmt_id].expr_id)
             var i = 0usize
             while i < sp[stmt_id].then_stmts.len {
                 self.collect_allocas_stmt(sp[stmt_id].then_stmts.ptr[i])

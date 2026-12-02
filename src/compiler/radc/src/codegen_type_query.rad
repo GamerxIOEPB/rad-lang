@@ -79,6 +79,24 @@ impl Codegen {
                             return "i64"
                         }
                     }
+                    if self.parser.exprs.ptr[init_e].kind == EXPR_IF || self.parser.exprs.ptr[init_e].kind == EXPR_BLOCK {
+                        if self.is_expr_string_obj(init_e) {
+                            return "String"
+                        }
+                        if self.is_expr_str_type(init_e) {
+                            return "str"
+                        }
+                        if self.is_expr_float(init_e) {
+                            return "f64"
+                        }
+                        let ie_st = self.get_expr_struct_name(init_e)
+                        if str_len(ie_st) > 0usize {
+                            return ie_st
+                        }
+                        if !self.is_expr_ptr(init_e) {
+                            return "i64"
+                        }
+                    }
                     if self.is_expr_float(init_e) {
                         return "f64"
                     }
@@ -139,8 +157,42 @@ impl Codegen {
                         if self.parser.exprs.ptr[callee].kind == EXPR_IDENT {
                             let callee_name = self.parser.exprs.ptr[callee].str_val.as_ptr() as str
                             let ret_t = self.get_raw_func_ret_type(callee_name)
+                            if self.is_fn_async(callee_name) {
+                                var aty = String.from_str("async_task<")
+                                aty.push_str(ret_t)
+                                aty.push_str(">")
+                                return aty.as_ptr() as str
+                            }
                             if str_len(ret_t) > 0usize && !str_eq(ret_t, "void") {
                                 return ret_t
+                            }
+                        }
+                    }
+                    if self.parser.exprs.ptr[init_e].kind == EXPR_AWAIT {
+                        let aw_in = self.parser.exprs.ptr[init_e].left
+                        if self.parser.exprs.ptr[aw_in].kind == EXPR_CALL {
+                            let cid = self.parser.exprs.ptr[aw_in].left
+                            if self.parser.exprs.ptr[cid].kind == EXPR_IDENT {
+                                let rt = self.get_raw_func_ret_type(self.parser.exprs.ptr[cid].str_val.as_ptr() as str)
+                                if str_len(rt) > 0usize && !str_eq(rt, "void") {
+                                    return rt
+                                }
+                            }
+                        } else if self.parser.exprs.ptr[aw_in].kind == EXPR_IDENT {
+                            let raw_t = self.get_raw_var_type(self.parser.exprs.ptr[aw_in].str_val.as_ptr() as str)
+                            if str_starts_with(raw_t, "async_task<") {
+                                let plen = str_len(raw_t)
+                                if plen > 12usize {
+                                    var sub = String.new()
+                                    let cp = raw_t as *raw u8
+                                    var ci = 11usize
+                                    while ci < plen - 1usize {
+                                        sub.push_byte(cp[ci])
+                                        ci = ci + 1usize
+                                    }
+                                    sub.push_byte(0u8)
+                                    return sub.as_ptr() as str
+                                }
                             }
                         }
                     }
@@ -685,6 +737,17 @@ impl Codegen {
             }
         }
         return ""
+    }
+
+    fn get_var_ir_name(self, vname: str) -> str {
+        var sci = self.scope_var_names.len
+        while sci > 0usize {
+            sci = sci - 1usize
+            if str_eq(self.scope_var_names.ptr[sci].as_ptr() as str, vname) {
+                return self.scope_var_ir_names.ptr[sci].as_ptr() as str
+            }
+        }
+        return vname
     }
 
     fn get_raw_var_type(self, vname: str) -> str {

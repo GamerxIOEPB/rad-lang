@@ -1,0 +1,341 @@
+// ==============================================================================
+// rad-image — Pure-Rad RGBA Image Processing, BMP/QOI/PNG & Filters
+// ==============================================================================
+
+import std/compress;
+
+fn img_push_u16_le(var out: Vec<u8>, v: u16) {
+    out.push((v & 0xffu16) as u8)
+    out.push(((v >> 8u16) & 0xffu16) as u8)
+}
+
+fn img_push_u32_le(var out: Vec<u8>, v: u32) {
+    out.push((v & 0xffu32) as u8)
+    out.push(((v >> 8u32) & 0xffu32) as u8)
+    out.push(((v >> 16u32) & 0xffu32) as u8)
+    out.push(((v >> 24u32) & 0xffu32) as u8)
+}
+
+fn img_push_u32_be(var out: Vec<u8>, v: u32) {
+    out.push(((v >> 24u32) & 0xffu32) as u8)
+    out.push(((v >> 16u32) & 0xffu32) as u8)
+    out.push(((v >> 8u32) & 0xffu32) as u8)
+    out.push((v & 0xffu32) as u8)
+}
+
+fn img_read_u32_be(b: Vec<u8>, off: usize) -> u32 {
+    return ((b.ptr[off] as u32) << 24u32) |
+           ((b.ptr[off + 1usize] as u32) << 16u32) |
+           ((b.ptr[off + 2usize] as u32) << 8u32) |
+           (b.ptr[off + 3usize] as u32)
+}
+
+fn img_read_u32_le(b: Vec<u8>, off: usize) -> u32 {
+    return (b.ptr[off] as u32) |
+           ((b.ptr[off + 1usize] as u32) << 8u32) |
+           ((b.ptr[off + 2usize] as u32) << 16u32) |
+           ((b.ptr[off + 3usize] as u32) << 24u32)
+}
+
+pub struct Rgba {
+    pub r: u8,
+    pub g: u8,
+    pub b: u8,
+    pub a: u8,
+}
+
+impl Rgba {
+    pub fn new(r: u8, g: u8, b: u8, a: u8 = 255u8) -> Rgba {
+        return Rgba { r: r, g: g, b: b, a: a }
+    }
+}
+
+pub struct ImageRGBA {
+    pub width: usize,
+    pub height: usize,
+    pub data: Vec<u8>,
+}
+
+impl ImageRGBA {
+    pub fn new(width: usize, height: usize) -> ImageRGBA {
+        let total = width * height * 4usize
+        var d: Vec<u8> = Vec.new()
+        for _i in 0usize..total { d.push(0u8) }
+        return ImageRGBA { width: width, height: height, data: d }
+    }
+
+    pub fn fill(var self, c: Rgba) {
+        var i = 0usize
+        while i + 3usize < self.data.len {
+            self.data.ptr[i] = c.r
+            self.data.ptr[i + 1usize] = c.g
+            self.data.ptr[i + 2usize] = c.b
+            self.data.ptr[i + 3usize] = c.a
+            i += 4usize
+        }
+    }
+
+    pub fn set_pixel(var self, x: usize, y: usize, c: Rgba) {
+        if x >= self.width || y >= self.height { return }
+        let idx = (y * self.width + x) * 4usize
+        self.data.ptr[idx] = c.r
+        self.data.ptr[idx + 1usize] = c.g
+        self.data.ptr[idx + 2usize] = c.b
+        self.data.ptr[idx + 3usize] = c.a
+    }
+
+    pub fn get_pixel(self, x: usize, y: usize) -> Rgba {
+        if x >= self.width || y >= self.height { return Rgba::new(0u8, 0u8, 0u8, 0u8) }
+        let idx = (y * self.width + x) * 4usize
+        return Rgba::new(
+            self.data.ptr[idx],
+            self.data.ptr[idx + 1usize],
+            self.data.ptr[idx + 2usize],
+            self.data.ptr[idx + 3usize],
+        )
+    }
+
+    pub fn blend_pixel(var self, x: usize, y: usize, src: Rgba) {
+        if x >= self.width || y >= self.height { return }
+        let dst = self.get_pixel(x, y)
+        let sa = src.a as u32
+        let inv = 255u32 - sa
+        let r = (((src.r as u32) * sa + (dst.r as u32) * inv) / 255u32) as u8
+        let g = (((src.g as u32) * sa + (dst.g as u32) * inv) / 255u32) as u8
+        let b = (((src.b as u32) * sa + (dst.b as u32) * inv) / 255u32) as u8
+        let a = ((sa + ((dst.a as u32) * inv) / 255u32)) as u8
+        self.set_pixel(x, y, Rgba::new(r, g, b, a))
+    }
+
+    pub fn resize_nearest(self, new_w: usize, new_h: usize) -> ImageRGBA {
+        var out = ImageRGBA::new(new_w, new_h)
+        if self.width == 0usize || self.height == 0usize || new_w == 0usize || new_h == 0usize {
+            return out
+        }
+        for y in 0usize..new_h {
+            let sy = (y * self.height) / new_h
+            for x in 0usize..new_w {
+                let sx = (x * self.width) / new_w
+                out.set_pixel(x, y, self.get_pixel(sx, sy))
+            }
+        }
+        return out
+    }
+
+    pub fn box_blur(self) -> ImageRGBA {
+        var out = ImageRGBA::new(self.width, self.height)
+        for y in 0usize..self.height {
+            for x in 0usize..self.width {
+                var sr: u32 = 0u32
+                var sg: u32 = 0u32
+                var sb: u32 = 0u32
+                var sa: u32 = 0u32
+                var cnt: u32 = 0u32
+                var dy = -1i64
+                while dy <= 1i64 {
+                    var dx = -1i64
+                    while dx <= 1i64 {
+                        let nx = (x as i64) + dx
+                        let ny = (y as i64) + dy
+                        if nx >= 0i64 && ny >= 0i64 && (nx as usize) < self.width && (ny as usize) < self.height {
+                            let p = self.get_pixel(nx as usize, ny as usize)
+                            sr += p.r as u32
+                            sg += p.g as u32
+                            sb += p.b as u32
+                            sa += p.a as u32
+                            cnt += 1u32
+                        }
+                        dx += 1i64
+                    }
+                    dy += 1i64
+                }
+                if cnt > 0u32 {
+                    out.set_pixel(x, y, Rgba::new((sr / cnt) as u8, (sg / cnt) as u8, (sb / cnt) as u8, (sa / cnt) as u8))
+                }
+            }
+        }
+        return out
+    }
+
+    // Encode 32-bpp uncompressed BMP
+    pub fn encode_bmp(self) -> Vec<u8> {
+        var out: Vec<u8> = Vec.new()
+        let pixel_bytes = (self.width * self.height * 4usize) as u32
+        let file_size = 54u32 + pixel_bytes
+        // 'BM'
+        out.push(66u8); out.push(77u8)
+        img_push_u32_le(out, file_size)
+        img_push_u16_le(out, 0u16); img_push_u16_le(out, 0u16)
+        img_push_u32_le(out, 54u32)
+        // DIB BITMAPINFOHEADER
+        img_push_u32_le(out, 40u32)
+        img_push_u32_le(out, self.width as u32)
+        img_push_u32_le(out, self.height as u32)
+        img_push_u16_le(out, 1u16)
+        img_push_u16_le(out, 32u16)
+        img_push_u32_le(out, 0u32)
+        img_push_u32_le(out, pixel_bytes)
+        img_push_u32_le(out, 2835u32)
+        img_push_u32_le(out, 2835u32)
+        img_push_u32_le(out, 0u32)
+        img_push_u32_le(out, 0u32)
+        // Bottom-up BGRA
+        var row = self.height
+        while row > 0usize {
+            row -= 1usize
+            for x in 0usize..self.width {
+                let p = self.get_pixel(x, row)
+                out.push(p.b); out.push(p.g); out.push(p.r); out.push(p.a)
+            }
+        }
+        return out
+    }
+
+    // Encode lossless QOI (Quite OK Image)
+    pub fn encode_qoi(self) -> Vec<u8> {
+        var out: Vec<u8> = Vec.new()
+        out.push(113u8); out.push(111u8); out.push(105u8); out.push(102u8) // "qoif"
+        img_push_u32_be(out, self.width as u32)
+        img_push_u32_be(out, self.height as u32)
+        out.push(4u8) // RGBA
+        out.push(0u8) // sRGB
+
+        var pr: u8 = 0u8
+        var pg: u8 = 0u8
+        var pb: u8 = 0u8
+        var pa: u8 = 255u8
+        var run: u8 = 0u8
+        var idx = 0usize
+        while idx + 3usize < self.data.len {
+            let r = self.data.ptr[idx]
+            let g = self.data.ptr[idx + 1usize]
+            let b = self.data.ptr[idx + 2usize]
+            let a = self.data.ptr[idx + 3usize]
+            if r == pr && g == pg && b == pb && a == pa {
+                run += 1u8
+                if run == 62u8 || (idx + 4usize >= self.data.len) {
+                    out.push(0xc0u8 | (run - 1u8))
+                    run = 0u8
+                }
+            } else {
+                if run > 0u8 {
+                    out.push(0xc0u8 | (run - 1u8))
+                    run = 0u8
+                }
+                if a == pa {
+                    out.push(0xfeu8); out.push(r); out.push(g); out.push(b)
+                } else {
+                    out.push(0xffu8); out.push(r); out.push(g); out.push(b); out.push(a)
+                }
+            }
+            pr = r; pg = g; pb = b; pa = a
+            idx += 4usize
+        }
+        for _z in 0usize..7usize { out.push(0u8) }
+        out.push(1u8)
+        return out
+    }
+
+    pub fn decode_qoi(bytes: Vec<u8>) -> Option<ImageRGBA> {
+        if bytes.len < 22usize { return Option::None }
+        if bytes.ptr[0] != 113u8 || bytes.ptr[1] != 111u8 || bytes.ptr[2] != 105u8 || bytes.ptr[3] != 102u8 {
+            return Option::None
+        }
+        let w = img_read_u32_be(bytes, 4usize) as usize
+        let h = img_read_u32_be(bytes, 8usize) as usize
+        if w == 0usize || h == 0usize { return Option::None }
+        var img = ImageRGBA::new(w, h)
+        var pr: u8 = 0u8
+        var pg: u8 = 0u8
+        var pb: u8 = 0u8
+        var pa: u8 = 255u8
+        var run: usize = 0usize
+        var pos: usize = 14usize
+        var px: usize = 0usize
+        let total_px = w * h
+        while px < total_px {
+            if run > 0usize {
+                run -= 1usize
+            } else if pos < bytes.len - 8usize {
+                let tag = bytes.ptr[pos]; pos += 1usize
+                if tag == 0xffu8 && pos + 3usize < bytes.len {
+                    pr = bytes.ptr[pos]; pg = bytes.ptr[pos + 1usize]; pb = bytes.ptr[pos + 2usize]; pa = bytes.ptr[pos + 3usize]
+                    pos += 4usize
+                } else if tag == 0xfeu8 && pos + 2usize < bytes.len {
+                    pr = bytes.ptr[pos]; pg = bytes.ptr[pos + 1usize]; pb = bytes.ptr[pos + 2usize]
+                    pos += 3usize
+                } else if (tag & 0xc0u8) == 0xc0u8 {
+                    run = (tag & 0x3fu8) as usize
+                }
+            }
+            let di = px * 4usize
+            img.data.ptr[di] = pr
+            img.data.ptr[di + 1usize] = pg
+            img.data.ptr[di + 2usize] = pb
+            img.data.ptr[di + 3usize] = pa
+            px += 1usize
+        }
+        return Option::Some(img)
+    }
+
+    // Encode valid PNG (stored DEFLATE zlib block + IEEE CRC-32 via std/compress)
+    pub fn encode_png(self) -> Vec<u8> {
+        var out: Vec<u8> = Vec.new()
+        // PNG signature
+        out.push(137u8); out.push(80u8); out.push(78u8); out.push(71u8)
+        out.push(13u8); out.push(10u8); out.push(26u8); out.push(10u8)
+
+        // IHDR chunk (13 bytes)
+        var ihdr: Vec<u8> = Vec.new()
+        ihdr.push(73u8); ihdr.push(72u8); ihdr.push(68u8); ihdr.push(82u8) // "IHDR"
+        img_push_u32_be(ihdr, self.width as u32)
+        img_push_u32_be(ihdr, self.height as u32)
+        ihdr.push(8u8) // bit depth
+        ihdr.push(6u8) // RGBA
+        ihdr.push(0u8); ihdr.push(0u8); ihdr.push(0u8)
+        img_push_u32_be(out, 13u32)
+        for i in 0usize..ihdr.len { out.push(ihdr.ptr[i]) }
+        img_push_u32_be(out, crc32(ihdr.ptr, ihdr.len))
+
+        // Build filtered raw scanlines (filter=0 per row)
+        var raw: Vec<u8> = Vec.new()
+        for y in 0usize..self.height {
+            raw.push(0u8)
+            let row_off = y * self.width * 4usize
+            for x in 0usize..(self.width * 4usize) {
+                raw.push(self.data.ptr[row_off + x])
+            }
+        }
+
+        // Zlib wrapper (CMF=0x78, FLG=0x01) + stored DEFLATE blocks + Adler-32
+        var zdata: Vec<u8> = Vec.new()
+        zdata.push(73u8); zdata.push(68u8); zdata.push(65u8); zdata.push(84u8) // "IDAT"
+        zdata.push(0x78u8); zdata.push(0x01u8)
+        var off: usize = 0usize
+        while off < raw.len {
+            var blk = raw.len - off
+            if blk > 65535usize { blk = 65535usize }
+            let is_last = (off + blk) >= raw.len
+            if is_last { zdata.push(1u8) } else { zdata.push(0u8) }
+            let l16 = blk as u16
+            let nl16 = l16 ^ 0xffffu16
+            img_push_u16_le(zdata, l16)
+            img_push_u16_le(zdata, nl16)
+            for bi in 0usize..blk { zdata.push(raw.ptr[off + bi]) }
+            off += blk
+        }
+        img_push_u32_be(zdata, adler32(raw.ptr, raw.len))
+        let idat_payload_len = (zdata.len - 4usize) as u32
+        img_push_u32_be(out, idat_payload_len)
+        for zi in 0usize..zdata.len { out.push(zdata.ptr[zi]) }
+        img_push_u32_be(out, crc32(zdata.ptr, zdata.len))
+
+        // IEND chunk
+        var iend: Vec<u8> = Vec.new()
+        iend.push(73u8); iend.push(69u8); iend.push(78u8); iend.push(68u8)
+        img_push_u32_be(out, 0u32)
+        for ei in 0usize..iend.len { out.push(iend.ptr[ei]) }
+        img_push_u32_be(out, crc32(iend.ptr, iend.len))
+        return out
+    }
+}

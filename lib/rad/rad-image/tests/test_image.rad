@@ -1,0 +1,43 @@
+import "../src/lib.rad";
+
+fn main() -> i32 {
+    var img = ImageRGBA::new(4usize, 4usize)
+    img.fill(Rgba::new(10u8, 20u8, 30u8, 255u8))
+    img.set_pixel(1usize, 1usize, Rgba::new(200u8, 100u8, 50u8, 255u8))
+    img.blend_pixel(1usize, 1usize, Rgba::new(0u8, 200u8, 0u8, 128u8))
+
+    let bmp = img.encode_bmp()
+    if bmp.len != 54usize + 64usize || bmp.ptr[0] != 66u8 || bmp.ptr[1] != 77u8 {
+        println("FAIL: BMP header/size")
+        return 1
+    }
+
+    let qoi = img.encode_qoi()
+    let dec_opt = ImageRGBA::decode_qoi(qoi)
+    if let Option::Some(dec) = dec_opt {
+        let p0 = dec.get_pixel(0usize, 0usize)
+        if p0.r != 10u8 || p0.g != 20u8 || p0.b != 30u8 {
+            println("FAIL: QOI pixel roundtrip")
+            return 1
+        }
+    } else {
+        println("FAIL: QOI decode None")
+        return 1
+    }
+
+    let png = img.encode_png()
+    if png.len < 50usize || png.ptr[0] != 137u8 || png.ptr[1] != 80u8 || png.ptr[2] != 78u8 || png.ptr[3] != 71u8 {
+        println("FAIL: PNG signature")
+        return 1
+    }
+
+    let big = img.resize_nearest(8usize, 8usize)
+    let blurred = big.box_blur()
+    if blurred.width != 8usize || blurred.height != 8usize {
+        println("FAIL: resize/blur")
+        return 1
+    }
+
+    println("rad-image tests PASSED")
+    return 0
+}

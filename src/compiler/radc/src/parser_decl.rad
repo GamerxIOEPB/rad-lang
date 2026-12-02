@@ -125,6 +125,7 @@ impl Parser {
 
     fn parse_function(var self, prefix: str) {
         self.moved_vars = Vec.new()
+        let fn_l = self.cur_tok_line()
         self.advance() // skip 'fn'
         let raw_fn_name = String.from_str(self.peek_text())
         self.match_ident_or_kw()
@@ -341,6 +342,7 @@ impl Parser {
             has_body: fn_has_body,
             source_id: self.current_source_id,
             default_exprs: default_exprs,
+            fn_line: fn_l,
         })
     }
 
@@ -394,6 +396,7 @@ impl Parser {
             has_body: false,
             source_id: self.current_source_id,
             default_exprs: Vec.new(),
+            fn_line: 1i64,
         })
     }
 
@@ -742,6 +745,21 @@ impl Parser {
                             }
                         }
                         if self.peek_kind() == TOK_RPAREN {
+                            self.advance()
+                        }
+                    } else if self.peek_kind() == TOK_LBRACE {
+                        has_payload = true
+                        self.advance()
+                        if self.peek_kind() != TOK_RBRACE {
+                            param_count = 1i64
+                            while self.peek_kind() != TOK_RBRACE && self.peek_kind() != TOK_EOF {
+                                if self.peek_kind() == TOK_COMMA {
+                                    param_count = param_count + 1i64
+                                }
+                                self.advance()
+                            }
+                        }
+                        if self.peek_kind() == TOK_RBRACE {
                             self.advance()
                         }
                     }

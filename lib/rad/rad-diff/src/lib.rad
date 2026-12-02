@@ -1,0 +1,134 @@
+// ==============================================================================
+// rad-diff — Pure-Rad LCS Line Diff Engine & Unified Patch Formatter
+// ==============================================================================
+
+pub const DIFF_EQUAL: i32  = 0
+pub const DIFF_DELETE: i32 = -1
+pub const DIFF_INSERT: i32 = 1
+
+pub struct DiffOp {
+    pub kind: i32,
+    pub line: String,
+    pub old_lineno: usize,
+    pub new_lineno: usize,
+}
+
+fn diff_str_len(s: str) -> usize {
+    let p = s as *raw u8
+    var n = 0usize
+    while p[n] != 0u8 { n += 1usize }
+    return n
+}
+
+fn diff_str_eq(a: str, b: str) -> bool {
+    let pa = a as *raw u8
+    let pb = b as *raw u8
+    var i: usize = 0usize
+    while true {
+        if pa[i] != pb[i] { return false }
+        if pa[i] == 0u8 { return true }
+        i += 1usize
+    }
+    return false
+}
+
+pub fn split_lines(text: str) -> Vec<String> {
+    var out: Vec<String> = Vec.new()
+    let p = text as *raw u8
+    let n = diff_str_len(text)
+    if n == 0usize { return out }
+    var cur = String.new()
+    for i in 0usize..n {
+        if p[i] == 10u8 {
+            out.push(cur)
+            cur = String.new()
+        } else if p[i] != 13u8 {
+            cur.push_byte(p[i])
+        }
+    }
+    if cur.len() > 0usize || (n > 0usize && p[n - 1usize] != 10u8) {
+        out.push(cur)
+    }
+    return out
+}
+
+pub fn compute_line_diff(old_text: str, new_text: str) -> Vec<DiffOp> {
+    let a = split_lines(old_text)
+    let b = split_lines(new_text)
+    let m = a.len
+    let n = b.len
+    let cols = n + 1usize
+    let total = (m + 1usize) * cols
+    var dp: Vec<usize> = Vec.new()
+    for _k in 0usize..total { dp.push(0usize) }
+
+    var i = m
+    while i > 0usize {
+        i -= 1usize
+        var j = n
+        while j > 0usize {
+            j -= 1usize
+            if diff_str_eq(a.ptr[i].as_ptr() as str, b.ptr[j].as_ptr() as str) {
+                dp.ptr[i * cols + j] = 1usize + dp.ptr[(i + 1usize) * cols + (j + 1usize)]
+            } else {
+                let d1 = dp.ptr[(i + 1usize) * cols + j]
+                let d2 = dp.ptr[i * cols + (j + 1usize)]
+                if d1 >= d2 {
+                    dp.ptr[i * cols + j] = d1
+                } else {
+                    dp.ptr[i * cols + j] = d2
+                }
+            }
+        }
+    }
+
+    var ops: Vec<DiffOp> = Vec.new()
+    var ai: usize = 0usize
+    var bj: usize = 0usize
+    while ai < m || bj < n {
+        if ai < m && bj < n && diff_str_eq(a.ptr[ai].as_ptr() as str, b.ptr[bj].as_ptr() as str) {
+            ops.push(DiffOp {
+                kind: DIFF_EQUAL,
+                line: String.from_str(a.ptr[ai].as_ptr() as str),
+                old_lineno: ai + 1usize,
+                new_lineno: bj + 1usize,
+            })
+            ai += 1usize
+            bj += 1usize
+        } else if bj < n && (ai == m || dp.ptr[ai * cols + (bj + 1usize)] >= dp.ptr[(ai + 1usize) * cols + bj]) {
+            ops.push(DiffOp {
+                kind: DIFF_INSERT,
+                line: String.from_str(b.ptr[bj].as_ptr() as str),
+                old_lineno: ai + 1usize,
+                new_lineno: bj + 1usize,
+            })
+            bj += 1usize
+        } else {
+            ops.push(DiffOp {
+                kind: DIFF_DELETE,
+                line: String.from_str(a.ptr[ai].as_ptr() as str),
+                old_lineno: ai + 1usize,
+                new_lineno: bj + 1usize,
+            })
+            ai += 1usize
+        }
+    }
+    return ops
+}
+
+pub fn format_unified(old_label: str, new_label: str, old_text: str, new_text: str) -> String {
+    let ops = compute_line_diff(old_text, new_text)
+    var out = String.new()
+    out.push_str("--- "); out.push_str(old_label); out.push_str("\n+++ "); out.push_str(new_label); out.push_str("\n")
+    for k in 0usize..ops.len {
+        let op = ops.ptr[k]
+        if op.kind == DIFF_EQUAL {
+            out.push_str(" "); out.push_str(op.line.as_ptr() as str); out.push_str("\n")
+        } else if op.kind == DIFF_DELETE {
+            out.push_str("-"); out.push_str(op.line.as_ptr() as str); out.push_str("\n")
+        } else {
+            out.push_str("+"); out.push_str(op.line.as_ptr() as str); out.push_str("\n")
+        }
+    }
+    return out
+}
