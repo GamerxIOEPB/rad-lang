@@ -1,0 +1,18 @@
+// Compile & run with: radc --test skills/rad/examples/testing.rad -o /tmp/rad_test_ex && /tmp/rad_test_ex
+// In a package with rad.toml, run: rad test
+fn double(n: i64) -> i64 { n * 2i64 }
+
+#[test]
+fn test_double_positive() {
+    assert_eq(double(21i64), 42i64)
+}
+
+#[test]
+fn test_double_zero() {
+    assert_eq(double(0i64), 0i64)
+}
+
+fn main() -> i32 {
+    println("run with --test or rad test")
+    return 0
+}

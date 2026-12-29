@@ -1,0 +1,48 @@
+import std/fs;
+import std/ini;
+import std/glob;
+import "rad-json";
+import "rad-toml";
+
+fn main() -> i32 {
+    // JSON parse & build (rad-json)
+    var obj = JsonValue.object()
+    obj.set("lang", JsonValue.string("rad"))
+    obj.set("version", JsonValue.string("0.2.6"))
+    let encoded = obj.stringify()
+    match json_parse(encoded.as_ptr() as str) {
+        Option::Some(parsed) => {
+            let lang_opt = parsed.get("lang")
+            match lang_opt {
+                Option::Some(lv) => {
+                    if !str_eq(lv.as_str(), "rad") { return 1 }
+                },
+                Option::None => { return 2 },
+            }
+        },
+        Option::None => { return 2 },
+    }
+
+    // TOML parse (rad-toml)
+    let cfg_src = "[package]\nname = \"demo\"\nversion = \"0.2.6\"\n"
+    let cfg = TomlValue.parse(cfg_src)
+    if !str_eq(cfg.get_str("package.name"), "demo") { return 3 }
+
+    // INI parse & glob match (std/ini, std/glob)
+    let ini = IniDoc.parse("[server]\nport = 8080\ntls = true\n")
+    if !ini.get_bool("server", "tls", false) { return 4 }
+    if !glob_match("src/**/main.rad", "src/app/main.rad") { return 5 }
+
+    // File write / read / cleanup (std/fs)
+    let path = "/tmp/rad_skill_io_demo.txt"
+    if !write_file(path, encoded.as_ptr() as str) { return 6 }
+    match read_file(path) {
+        Option::Some(data) => {
+            if data.len() == 0usize { return 7 }
+        },
+        Option::None => { return 8 },
+    }
+    let _rm = remove_file(path)
+    println("io_and_data ok")
+    return 0
+}

@@ -1,0 +1,9 @@
+fn greet(name: str) -> String {
+    f"hello, {name}"
+}
+
+fn main() -> i32 {
+    let msg = greet("rad")
+    println(msg.as_ptr() as str)
+    return 0
+}

@@ -1,0 +1,139 @@
+// Core Rad v0.2.6 idioms in one compilable file.
+const LIMIT: i64 = (10 * 2) + 5
+
+#[derive(Debug, Clone, PartialEq)]
+struct Point {
+    x: i64,
+    y: i64,
+}
+
+impl Point {
+    pub fn origin() -> Point {
+        return Point { x: 0i64, y: 0i64 }
+    }
+
+    pub fn translate(var self, dx: i64, dy: i64) {
+        self.x += dx
+        self.y += dy
+    }
+}
+
+trait Summarizable {
+    fn summary(self) -> String;
+}
+
+impl Summarizable for Point {
+    fn summary(self) -> String {
+        return f"({self.x},{self.y})"
+    }
+}
+
+fn format_debug<T: Debug>(item: T) -> String {
+    return item.debug()
+}
+
+struct Pair<A, B> {
+    second: B,
+    first: A,
+}
+
+struct Counter {
+    cur: i64,
+    end_at: i64,
+}
+
+impl Counter {
+    pub fn next(var self) -> Option<i64> {
+        if self.cur >= self.end_at {
+            return Option::None
+        }
+        let v = self.cur
+        self.cur += 1i64
+        return Option::Some(v)
+    }
+}
+
+enum State {
+    Off,
+    On(i64),
+}
+
+// Multi-variant tagged unions in Rad v0.2.6 use a struct with an explicit kind tag.
+const SHAPE_CIRCLE: i32 = 1
+const SHAPE_RECT: i32   = 2
+const SHAPE_DOT: i32    = 3
+
+struct Shape {
+    kind: i32,
+    a: i64,
+    b: i64,
+}
+
+fn approx_area(s: Shape) -> i64 {
+    match s.kind {
+        SHAPE_CIRCLE => { return 3i64 * s.a * s.a },
+        SHAPE_RECT => { return s.a * s.b },
+        SHAPE_DOT => { return 0i64 },
+        _ => { return 0i64 },
+    }
+}
+
+fn add_one(v: i64) -> i64 { v + 1i64 }
+fn scale(v: i64, factor: i64, bias: i64 = 1i64) -> i64 { (v * factor) + bias }
+
+fn main() -> i32 {
+    // Struct, mutating method, derive Debug/Clone/PartialEq, generic trait bound
+    var p = Point.origin()
+    p.translate(3i64, 4i64)
+    let p2 = p.clone()
+    if !p.eq(p2) { return 1 }
+    let _d = format_debug(p)
+    let _s = p.summary()
+
+    // Multi-parameter generic struct (swapped field order)
+    let pair = Pair<i64, String> { second: String.from_str("ok"), first: LIMIT }
+    if pair.first != 25i64 { return 2 }
+
+    // Pipeline, default parameter, nil-coalescing, raw string, octal, array repeat
+    let piped = 10i64 |> add_one |> scale(2i64)
+    if piped != 23i64 { return 3 }
+    let opt: Option<i64> = Option::None
+    if (opt ?? 7i64) != 7i64 { return 4 }
+    let _raw = r"C:\rad\n"
+    let _mode = 0o755
+    let buf = [9; 4]
+    if buf[3] != 9 { return 5 }
+
+    // Custom iterator in for..in + labeled loop break
+    var it = Counter { cur: 1i64, end_at: 5i64 }
+    var sum: i64 = 0i64
+    for v in it { sum += v }
+    if sum != 10i64 { return 6 }
+
+    var hit: i64 = 0i64
+    'outer: for r in 0..5 {
+        for c in 0..5 {
+            if r == 2 && c == 3 {
+                hit = (r * 10 + c) as i64
+                break 'outer
+            }
+        }
+    }
+    if hit != 23i64 { return 7 }
+
+    // Enum match (single-payload), tagged-struct match, tuple destructuring, closure, defer
+    let st = State::On(7i64)
+    var st_val: i64 = 0i64
+    match st {
+        State::Off => { st_val = -1i64 },
+        State::On(n) => { st_val = n },
+    }
+    if st_val != 7i64 { return 8 }
+    if approx_area(Shape { kind: SHAPE_RECT, a: 4i64, b: 5i64 }) != 20i64 { return 10 }
+    if approx_area(Shape { kind: SHAPE_CIRCLE, a: 2i64, b: 0i64 }) != 12i64 { return 11 }
+    let (a, b) = (10i64, 32i64)
+    let add_a = |x: i64| a + x
+    if add_a(b) != 42i64 { return 9 }
+    defer { println("idioms ok") }
+    return 0
+}

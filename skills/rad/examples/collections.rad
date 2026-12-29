@@ -1,0 +1,46 @@
+import std/str;
+
+fn main() -> i32 {
+    // String: 24-byte { ptr, cap, len }; pass as str via .as_ptr() as str
+    let s = String.from_str("  hello, rad  ")
+    let trimmed = str_trim(s.as_ptr() as str)
+    if str_index_of(trimmed.as_ptr() as str, "hello") != 0i64 { return 1 }
+    if str_index_of(trimmed.as_ptr() as str, "rad") < 0i64 { return 2 }
+    let upper = str_to_upper(trimmed.as_ptr() as str)
+    let parts = str_split(upper.as_ptr() as str, ", ")
+    if parts.len != 2usize { return 3 }
+
+    // Vec<T>: dynamic array with .push/.pop/.get/.map/.filter
+    var nums: Vec<i64> = Vec.new()
+    nums.push(1i64)
+    nums.push(2i64)
+    nums.push(3i64)
+    nums.push(4i64)
+    var total: i64 = 0i64
+    for x in nums {
+        total += x
+    }
+    if total != 10i64 { return 4 }
+
+    let evens = nums.filter(|x: i64| x % 2i64 == 0i64)
+    if evens.len != 2usize { return 5 }
+    if (nums.get(99usize) ?? -1i64) != -1i64 { return 6 }
+
+    // Option<T> and Result<T, E>
+    let maybe = nums.pop()
+    if let Option::Some(last) = maybe {
+        if last != 4i64 { return 7 }
+    } else {
+        return 8
+    }
+
+    let ok_res: Result<i64, str> = Result::Ok(42i64)
+    if !ok_res.is_ok() || ok_res.unwrap() != 42i64 { return 9 }
+
+    // Tuples and slices
+    let (k, v) = ("answer", 42i64)
+    let arr = [10i64, 20i64, 30i64, 40i64]
+    if arr.len != 4usize || arr[2] != 30i64 { return 10 }
+    println(f"{k}={v} sum={total} evens={evens.len}")
+    return 0
+}
