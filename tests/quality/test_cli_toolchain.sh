@@ -149,10 +149,25 @@ python3 -c "import sys; d=open('$TMP_WORK/wasm_mod.wasm','rb').read(4); assert d
 python3 -c "import sys; d=open('$TMP_WORK/wasm_wasi.wasm','rb').read(4); assert d==b'\x00asm', d"
 echo "PASS: wasm32-unknown-unknown and wasm32-wasi modules compiled cleanly"
 
-echo "=== [9/9] Checking rad --version, incremental cache, watch, jit, dap, and --help ==="
+echo "=== [9/9] Checking rad --version, incremental cache, watch, jit, wasm, test -j, doc --serve, and --help ==="
 (cd "$TMP_WORK/cli_smoke_pkg" && "$RAD_BIN" build >/dev/null && CACHE_OUT="$("$RAD_BIN" build)" && echo "$CACHE_OUT" | grep -q "Up-to-date (cached build)")
 (cd "$TMP_WORK/cli_smoke_pkg" && WATCH_OUT="$("$RAD_BIN" watch build --once)" && echo "$WATCH_OUT" | grep -q "\[rad watch\]")
 (cd "$TMP_WORK/cli_smoke_pkg" && JIT_OUT="$("$RAD_BIN" run --jit)" && echo "$JIT_OUT" | grep -q "jit")
+PAR_OUT="$(cd "$TMP_WORK/cli_smoke_pkg" && "$RAD_BIN" test -j 2)"
+echo "$PAR_OUT" | grep -q "passed"
+WASM_OUT="$("$RAD_BIN" wasm "$TMP_WORK/wasm_mod.wasm" --fn wasm_add)"
+echo "$WASM_OUT" | grep -q "wasm_add()"
+cat > "$TMP_WORK/trait_bound_fail.rad" <<'EOF'
+trait Printable { fn show(self); }
+struct Plain { x: i64 }
+fn need_p<T: Printable>(v: T) {}
+fn main() -> i32 { need_p(Plain { x: 1i64 }); return 0 }
+EOF
+if "$RADC_BIN" --check "$TMP_WORK/trait_bound_fail.rad" >"$TMP_WORK/tb.log" 2>&1; then
+    echo "FAIL: expected E0033 on unsatisfied trait bound" >&2
+    exit 1
+fi
+grep -q "E0033" "$TMP_WORK/tb.log"
 VER_OUT="$("$RAD_BIN" --version)"
 echo "$VER_OUT" | grep -q "rad 0.2.6"
 HELP_OUT="$("$RAD_BIN" --help)"

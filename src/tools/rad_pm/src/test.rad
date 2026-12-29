@@ -319,12 +319,19 @@ pub fn cmd_test(argc: i32, argv: *raw *raw u8, argv0: str) -> i32 {
     var junit_path = ""
     var json_mode = false
     var doc_only = false
+    var jobs: usize = 1usize
     var i = 2
     while i < argc {
         let arg = argv[i] as str
         if str_eq(arg, "--doc") {
             doc_only = true
             i = i + 1
+            continue
+        }
+        if (str_eq(arg, "--jobs") || str_eq(arg, "-j")) && i + 1 < argc {
+            let jv = parse_int(argv[i + 1] as str)
+            if jv > 0 { jobs = jv as usize }
+            i = i + 2
             continue
         }
         if str_eq(arg, "--filter") && i + 1 < argc {
@@ -483,25 +490,53 @@ pub fn cmd_test(argc: i32, argv: *raw *raw u8, argv0: str) -> i32 {
                     comp_integ.push_str(" --test -o ")
                     comp_integ.push_str(out_bin.as_ptr() as str)
 
-                    let c_st = system(comp_integ.as_ptr() as str)
-                    if c_st != 0 {
-                        print("test ");
-                        print(tpath);
-                        println(" ... \x1b[31m[COMPILE FAILED]\x1b[0m");
-                        total_suites_failed = total_suites_failed + 1
-                        integ_names.push(String.from_str(tpath))
-                        integ_statuses.push(String.from_str("FAIL"))
+                    if jobs > 1usize {
+                        var par_pids: Vec<i64> = Vec.new()
+                        var par_names: Vec<String> = Vec.new()
+                        let cpid = syscall0(57i64)
+                        if cpid == 0i64 {
+                            let cst_p = system(comp_integ.as_ptr() as str)
+                            if cst_p != 0 { let _e = syscall1(60i64, 1i64) }
+                            let rst_p = system(out_bin.as_ptr() as str)
+                            let _e = syscall1(60i64, if rst_p == 0 { 0i64 } else { 1i64 })
+                        }
+                        par_pids.push(cpid)
+                        par_names.push(String.from_str(tpath))
+                        for pi in 0usize..par_pids.len {
+                            let st_buf = malloc(8usize) as *raw var i32
+                            let _wp = syscall4(61i64, par_pids.ptr[pi], st_buf as *raw var u8, 0i64, 0usize as *raw u8)
+                            let code = (st_buf[0] >> 8) & 255
+                            free(st_buf as *raw var u8)
+                            integ_names.push(String.from_str(par_names.ptr[pi].as_ptr() as str))
+                            if code == 0 {
+                                total_suites_passed = total_suites_passed + 1
+                                integ_statuses.push(String.from_str("PASS"))
+                            } else {
+                                total_suites_failed = total_suites_failed + 1
+                                integ_statuses.push(String.from_str("FAIL"))
+                            }
+                        }
                     } else {
-                        print("Running ");
-                        println(tpath);
-                        let r_st = system(out_bin.as_ptr() as str)
-                        integ_names.push(String.from_str(tpath))
-                        if r_st == 0 {
-                            total_suites_passed = total_suites_passed + 1
-                            integ_statuses.push(String.from_str("PASS"))
-                        } else {
+                        let c_st = system(comp_integ.as_ptr() as str)
+                        if c_st != 0 {
+                            print("test ");
+                            print(tpath);
+                            println(" ... \x1b[31m[COMPILE FAILED]\x1b[0m");
                             total_suites_failed = total_suites_failed + 1
+                            integ_names.push(String.from_str(tpath))
                             integ_statuses.push(String.from_str("FAIL"))
+                        } else {
+                            print("Running ");
+                            println(tpath);
+                            let r_st = system(out_bin.as_ptr() as str)
+                            integ_names.push(String.from_str(tpath))
+                            if r_st == 0 {
+                                total_suites_passed = total_suites_passed + 1
+                                integ_statuses.push(String.from_str("PASS"))
+                            } else {
+                                total_suites_failed = total_suites_failed + 1
+                                integ_statuses.push(String.from_str("FAIL"))
+                            }
                         }
                     }
                 }

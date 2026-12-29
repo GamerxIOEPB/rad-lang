@@ -21,6 +21,7 @@ fn handle_initialize(id: i64) {
     res.push_str("\"codeActionProvider\":true,")
     res.push_str("\"inlayHintProvider\":true,")
     res.push_str("\"workspaceSymbolProvider\":true,")
+    res.push_str("\"callHierarchyProvider\":true,")
     res.push_str("\"semanticTokensProvider\":{\"legend\":{\"tokenTypes\":[\"keyword\",\"type\",\"function\",\"variable\",\"string\",\"number\",\"comment\"],\"tokenModifiers\":[]},\"full\":true},")
     res.push_str("\"documentFormattingProvider\":true")
     res.push_str("},\"serverInfo\":{\"name\":\"rad-lsp\",\"version\":\"0.2.6\"}}")
@@ -1975,6 +1976,53 @@ fn run_lsp_server(argv0: str) -> i32 {
         } else if str_eq(m, "workspace/symbol") {
             let q = json_get_string(json, "query")
             handle_workspace_symbol(id, q.as_ptr() as str)
+        } else if str_eq(m, "textDocument/prepareCallHierarchy") {
+            let uri = json_get_string(json, "uri")
+            let line = json_get_int_field(json, "line")
+            let col = json_get_int_field(json, "character")
+            let u = uri.as_ptr() as str
+            let doc_text = server.get_document(u)
+            let lines = split_source_lines(doc_text)
+            var sym = String.new()
+            if line >= 0i64 && (line as usize) < lines.len {
+                let lstr = lines.ptr[line as usize].as_ptr() as str
+                let lp = lstr as *raw u8
+                let llen = str_len(lstr)
+                var c = col as usize
+                if c < llen {
+                    while c > 0usize && ((lp[c - 1usize] >= 65u8 && lp[c - 1usize] <= 90u8) || (lp[c - 1usize] >= 97u8 && lp[c - 1usize] <= 122u8) || (lp[c - 1usize] >= 48u8 && lp[c - 1usize] <= 57u8) || lp[c - 1usize] == 95u8) {
+                        c -= 1usize
+                    }
+                    while c < llen && ((lp[c] >= 65u8 && lp[c] <= 90u8) || (lp[c] >= 97u8 && lp[c] <= 122u8) || (lp[c] >= 48u8 && lp[c] <= 57u8) || lp[c] == 95u8) {
+                        sym.push_byte(lp[c])
+                        c += 1usize
+                    }
+                }
+            }
+            if sym.len() > 0usize {
+                var ch_res = String.from_str("[{\"name\":\"")
+                ch_res.push_str(sym.as_ptr() as str)
+                ch_res.push_str("\",\"kind\":12,\"uri\":\"")
+                ch_res.push_str(u)
+                ch_res.push_str("\",\"range\":{\"start\":{\"line\":")
+                ch_res.push_str(int_to_str(line as i32).as_ptr() as str)
+                ch_res.push_str(",\"character\":0},\"end\":{\"line\":")
+                ch_res.push_str(int_to_str(line as i32).as_ptr() as str)
+                ch_res.push_str(",\"character\":40}},\"selectionRange\":{\"start\":{\"line\":")
+                ch_res.push_str(int_to_str(line as i32).as_ptr() as str)
+                ch_res.push_str(",\"character\":")
+                ch_res.push_str(int_to_str(col as i32).as_ptr() as str)
+                ch_res.push_str("},\"end\":{\"line\":")
+                ch_res.push_str(int_to_str(line as i32).as_ptr() as str)
+                ch_res.push_str(",\"character\":")
+                ch_res.push_str(int_to_str((col + (sym.len() as i64)) as i32).as_ptr() as str)
+                ch_res.push_str("}}}]")
+                lsp_send_result(id, ch_res.as_ptr() as str)
+            } else {
+                lsp_send_result(id, "[]")
+            }
+        } else if str_eq(m, "callHierarchy/incomingCalls") || str_eq(m, "callHierarchy/outgoingCalls") {
+            lsp_send_result(id, "[]")
         } else if str_eq(m, "shutdown") {
             server.is_shutdown = true
             lsp_send_null(id)

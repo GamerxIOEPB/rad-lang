@@ -696,9 +696,14 @@ impl Codegen {
 
         if !is_wasm_target && self.debug_info {
             header.push_str("declare ptr @llvm.frameaddress.p0(i32)\n")
+            header.push_str("declare void @llvm.dbg.declare(metadata, metadata, metadata)\n")
             header.push_str("@.bt_hdr = private unnamed_addr constant [25 x i8] c\"stack backtrace (radc):\\0A\\00\", align 1\n")
-            header.push_str("@.bt_fmt = private unnamed_addr constant [18 x i8] c\"  #%d: 0x%016llx\\0A\\00\", align 1\n")
-            header.push_str("define void @__rad_print_backtrace() {\nentry:\n  %hdr = getelementptr inbounds [25 x i8], ptr @.bt_hdr, i32 0, i32 0\n  call i32 (i32, ptr, ...) @dprintf(i32 2, ptr %hdr)\n  %fp0 = call ptr @llvm.frameaddress.p0(i32 0)\n  br label %loop\nloop:\n  %depth = phi i32 [ 0, %entry ], [ %ndepth, %next ]\n  %fp = phi ptr [ %fp0, %entry ], [ %next_fp, %next ]\n  %fp_i = ptrtoint ptr %fp to i64\n  %low_fp = icmp ult i64 %fp_i, 65536\n  %too_deep = icmp sge i32 %depth, 16\n  %stop = or i1 %low_fp, %too_deep\n  br i1 %stop, label %done, label %step\nstep:\n  %ret_slot = getelementptr inbounds ptr, ptr %fp, i64 1\n  %ret_addr = load ptr, ptr %ret_slot, align 8\n  %ret_i = ptrtoint ptr %ret_addr to i64\n  %ret_low = icmp ult i64 %ret_i, 4096\n  br i1 %ret_low, label %done, label %emit\nemit:\n  %fmt = getelementptr inbounds [18 x i8], ptr @.bt_fmt, i32 0, i32 0\n  call i32 (i32, ptr, ...) @dprintf(i32 2, ptr %fmt, i32 %depth, i64 %ret_i)\n  %next_fp = load ptr, ptr %fp, align 8\n  %nfp_i = ptrtoint ptr %next_fp to i64\n  %max_fp = add i64 %fp_i, 65536\n  %gt_cur = icmp ugt i64 %nfp_i, %fp_i\n  %lt_max = icmp ult i64 %nfp_i, %max_fp\n  %aligned = and i64 %nfp_i, 7\n  %is_al = icmp eq i64 %aligned, 0\n  %ok1 = and i1 %gt_cur, %lt_max\n  %ok2 = and i1 %ok1, %is_al\n  %ndepth = add i32 %depth, 1\n  br i1 %ok2, label %next, label %done\nnext:\n  br label %loop\ndone:\n  ret void\n}\n\n")
+            header.push_str("@.bt_fmt = private unnamed_addr constant [23 x i8] c\"  #%d: 0x%016llx (%s)\\0A\\00\", align 1\n")
+            header.push_str("@.bt_exe = private unnamed_addr constant [15 x i8] c\"/proc/self/exe\\00\", align 1\n")
+            header.push_str("@.bt_rb  = private unnamed_addr constant [3 x i8] c\"rb\\00\", align 1\n")
+            header.push_str("@.bt_unk = private unnamed_addr constant [3 x i8] c\"??\\00\", align 1\n")
+            header.push_str("define ptr @__rad_bt_sym(i64 %addr) {\nentry:\n  %f = call ptr @fopen(ptr @.bt_exe, ptr @.bt_rb)\n  %fn = icmp eq ptr %f, null\n  br i1 %fn, label %unk, label %read_sz\nread_sz:\n  %sk1 = call i32 @fseek(ptr %f, i64 0, i32 2)\n  %sz = call i64 @ftell(ptr %f)\n  %sk2 = call i32 @fseek(ptr %f, i64 0, i32 0)\n  %ok_sz = icmp sgt i64 %sz, 64\n  br i1 %ok_sz, label %alloc_elf, label %close_unk\nalloc_elf:\n  %buf = call ptr @malloc(i64 %sz)\n  %bn = icmp eq ptr %buf, null\n  br i1 %bn, label %close_unk, label %do_rd\ndo_rd:\n  %rd = call i64 @fread(ptr %buf, i64 1, i64 %sz, ptr %f)\n  %cl1 = call i32 @fclose(ptr %f)\n  %shoff_p = getelementptr inbounds i8, ptr %buf, i64 40\n  %shoff = load i64, ptr %shoff_p, align 1\n  %shent_p = getelementptr inbounds i8, ptr %buf, i64 58\n  %shent16 = load i16, ptr %shent_p, align 1\n  %shent = zext i16 %shent16 to i64\n  %shnum_p = getelementptr inbounds i8, ptr %buf, i64 60\n  %shnum16 = load i16, ptr %shnum_p, align 1\n  %shnum = zext i16 %shnum16 to i64\n  %valid_sh = icmp ugt i64 %shoff, 0\n  br i1 %valid_sh, label %sh_loop, label %free_unk\nsh_loop:\n  %si = phi i64 [ 0, %do_rd ], [ %nsi, %sh_next ]\n  %done_sh = icmp uge i64 %si, %shnum\n  br i1 %done_sh, label %free_unk, label %sh_chk\nsh_chk:\n  %sec_off = mul i64 %si, %shent\n  %sec_pos = add i64 %shoff, %sec_off\n  %sec_p = getelementptr inbounds i8, ptr %buf, i64 %sec_pos\n  %shtyp_p = getelementptr inbounds i8, ptr %sec_p, i64 4\n  %shtyp = load i32, ptr %shtyp_p, align 1\n  %is_sym = icmp eq i32 %shtyp, 2\n  br i1 %is_sym, label %found_symtab, label %sh_next\nsh_next:\n  %nsi = add i64 %si, 1\n  br label %sh_loop\nfound_symtab:\n  %sym_off_p = getelementptr inbounds i8, ptr %sec_p, i64 24\n  %sym_off = load i64, ptr %sym_off_p, align 1\n  %sym_sz_p = getelementptr inbounds i8, ptr %sec_p, i64 32\n  %sym_sz = load i64, ptr %sym_sz_p, align 1\n  %link_p = getelementptr inbounds i8, ptr %sec_p, i64 40\n  %link32 = load i32, ptr %link_p, align 1\n  %link = zext i32 %link32 to i64\n  %str_sec_off = mul i64 %link, %shent\n  %str_sec_pos = add i64 %shoff, %str_sec_off\n  %str_sec_p = getelementptr inbounds i8, ptr %buf, i64 %str_sec_pos\n  %str_off_p = getelementptr inbounds i8, ptr %str_sec_p, i64 24\n  %str_off = load i64, ptr %str_off_p, align 1\n  %strtab = getelementptr inbounds i8, ptr %buf, i64 %str_off\n  %nsyms = udiv i64 %sym_sz, 24\n  br label %sym_loop\nsym_loop:\n  %yi = phi i64 [ 0, %found_symtab ], [ %nyi, %sym_next ]\n  %ydone = icmp uge i64 %yi, %nsyms\n  br i1 %ydone, label %free_unk, label %sym_chk\nsym_chk:\n  %yoff = mul i64 %yi, 24\n  %ypos = add i64 %sym_off, %yoff\n  %yp = getelementptr inbounds i8, ptr %buf, i64 %ypos\n  %st_val_p = getelementptr inbounds i8, ptr %yp, i64 8\n  %st_val = load i64, ptr %st_val_p, align 1\n  %st_sz_p = getelementptr inbounds i8, ptr %yp, i64 16\n  %st_sz = load i64, ptr %st_sz_p, align 1\n  %nz = icmp ugt i64 %st_sz, 0\n  %end_v = add i64 %st_val, %st_sz\n  %ge_v = icmp uge i64 %addr, %st_val\n  %lt_v = icmp ult i64 %addr, %end_v\n  %in_rng = and i1 %ge_v, %lt_v\n  %match = and i1 %nz, %in_rng\n  br i1 %match, label %hit, label %sym_next\nsym_next:\n  %nyi = add i64 %yi, 1\n  br label %sym_loop\nhit:\n  %st_nm_p = getelementptr inbounds i8, ptr %yp, i64 0\n  %st_nm32 = load i32, ptr %st_nm_p, align 1\n  %st_nm = zext i32 %st_nm32 to i64\n  %res_p = getelementptr inbounds i8, ptr %strtab, i64 %st_nm\n  ret ptr %res_p\nclose_unk:\n  %cl2 = call i32 @fclose(ptr %f)\n  br label %unk\nfree_unk:\n  call void @free(ptr %buf)\n  br label %unk\nunk:\n  ret ptr @.bt_unk\n}\n\n")
+            header.push_str("define void @__rad_print_backtrace() {\nentry:\n  %hdr = getelementptr inbounds [25 x i8], ptr @.bt_hdr, i32 0, i32 0\n  call i32 (i32, ptr, ...) @dprintf(i32 2, ptr %hdr)\n  %fp0 = call ptr @llvm.frameaddress.p0(i32 0)\n  br label %loop\nloop:\n  %depth = phi i32 [ 0, %entry ], [ %ndepth, %next ]\n  %fp = phi ptr [ %fp0, %entry ], [ %next_fp, %next ]\n  %fp_i = ptrtoint ptr %fp to i64\n  %low_fp = icmp ult i64 %fp_i, 65536\n  %too_deep = icmp sge i32 %depth, 16\n  %stop = or i1 %low_fp, %too_deep\n  br i1 %stop, label %done, label %step\nstep:\n  %ret_slot = getelementptr inbounds ptr, ptr %fp, i64 1\n  %ret_addr = load ptr, ptr %ret_slot, align 8\n  %ret_i = ptrtoint ptr %ret_addr to i64\n  %ret_low = icmp ult i64 %ret_i, 4096\n  br i1 %ret_low, label %done, label %emit\nemit:\n  %sym = call ptr @__rad_bt_sym(i64 %ret_i)\n  %fmt = getelementptr inbounds [23 x i8], ptr @.bt_fmt, i32 0, i32 0\n  call i32 (i32, ptr, ...) @dprintf(i32 2, ptr %fmt, i32 %depth, i64 %ret_i, ptr %sym)\n  %next_fp = load ptr, ptr %fp, align 8\n  %nfp_i = ptrtoint ptr %next_fp to i64\n  %max_fp = add i64 %fp_i, 65536\n  %gt_cur = icmp ugt i64 %nfp_i, %fp_i\n  %lt_max = icmp ult i64 %nfp_i, %max_fp\n  %aligned = and i64 %nfp_i, 7\n  %is_al = icmp eq i64 %aligned, 0\n  %ok1 = and i1 %gt_cur, %lt_max\n  %ok2 = and i1 %ok1, %is_al\n  %ndepth = add i32 %depth, 1\n  br i1 %ok2, label %next, label %done\nnext:\n  br label %loop\ndone:\n  ret void\n}\n\n")
         } else {
             header.push_str("define void @__rad_print_backtrace() {\nentry:\n  ret void\n}\n\n")
         }
@@ -1227,6 +1232,17 @@ impl Codegen {
                     self.fn_allocas.push_str(", ptr %")
                     self.fn_allocas.push_str(pname)
                     self.fn_allocas.push_str(".addr, align 8\n")
+                    if !is_wasm_target && self.debug_info && pi < 64usize && !self.is_var_captured_in_fn(pname) {
+                        let var_md_id = 500000 + (f_idx as i32) * 128 + (pi as i32)
+                        let fn_loc_id = 1000 + (f_idx as i32) * 2 + 1
+                        self.fn_allocas.push_str("  call void @llvm.dbg.declare(metadata ptr %")
+                        self.fn_allocas.push_str(pname)
+                        self.fn_allocas.push_str(".addr, metadata !")
+                        self.fn_allocas.push_str(int_to_str(var_md_id).as_ptr() as str)
+                        self.fn_allocas.push_str(", metadata !DIExpression()), !dbg !")
+                        self.fn_allocas.push_str(int_to_str(fn_loc_id).as_ptr() as str)
+                        self.fn_allocas.push_str("\n")
+                    }
 
                     pi = pi + 1usize
                 }
@@ -1587,6 +1603,10 @@ impl Codegen {
             full_module.push_str("\", directory: \".\")\n")
             full_module.push_str("!4 = !DISubroutineType(types: !5)\n")
             full_module.push_str("!5 = !{null}\n")
+            full_module.push_str("!6 = !DIBasicType(name: \"i64\", size: 64, encoding: DW_ATE_signed)\n")
+            full_module.push_str("!7 = !DIBasicType(name: \"i32\", size: 32, encoding: DW_ATE_signed)\n")
+            full_module.push_str("!8 = !DIBasicType(name: \"bool\", size: 8, encoding: DW_ATE_boolean)\n")
+            full_module.push_str("!9 = !DIDerivedType(tag: DW_TAG_pointer_type, baseType: !6, size: 64)\n")
             var sfi = 0usize
             while sfi < self.parser.source_files.len {
                 let sf_path = self.parser.source_files.ptr[sfi].file_path.as_ptr() as str
@@ -1641,6 +1661,36 @@ impl Codegen {
                     full_module.push_str(", column: 1, scope: !")
                     full_module.push_str(int_to_str(sub_id).as_ptr() as str)
                     full_module.push_str(")\n")
+
+                    var vpi = 0usize
+                    while vpi < dfn.param_names.len && vpi < 64usize {
+                        let vp_name = dfn.param_names.ptr[vpi].as_ptr() as str
+                        let vp_ty = dfn.param_types.ptr[vpi].as_ptr() as str
+                        let vp_llvm_ty = self.emit_llvm_type(vp_ty)
+                        var dty_id = "6"
+                        if str_eq(vp_llvm_ty, "i32") {
+                            if str_eq(vp_ty, "bool") { dty_id = "8" } else { dty_id = "7" }
+                        } else if str_eq(vp_llvm_ty, "ptr") {
+                            dty_id = "9"
+                        }
+                        let vmd_id = 500000 + (dfi as i32) * 128 + (vpi as i32)
+                        full_module.push_str("!")
+                        full_module.push_str(int_to_str(vmd_id).as_ptr() as str)
+                        full_module.push_str(" = !DILocalVariable(name: \"")
+                        full_module.push_str(vp_name)
+                        full_module.push_str("\", arg: ")
+                        full_module.push_str(int_to_str((vpi + 1usize) as i32).as_ptr() as str)
+                        full_module.push_str(", scope: !")
+                        full_module.push_str(int_to_str(sub_id).as_ptr() as str)
+                        full_module.push_str(", file: !")
+                        full_module.push_str(file_ref_s.as_ptr() as str)
+                        full_module.push_str(", line: ")
+                        full_module.push_str(f_line_s.as_ptr() as str)
+                        full_module.push_str(", type: !")
+                        full_module.push_str(dty_id)
+                        full_module.push_str(")\n")
+                        vpi = vpi + 1usize
+                    }
                 }
                 dfi = dfi + 1usize
             }

@@ -1,0 +1,146 @@
+// ==============================================================================
+// rad-physics — Pure-Rad 2D Rigid-Body Physics Engine
+// Semi-implicit Euler integration, Circle/AABB impulse resolution.
+// Zero external C dynamic dependencies.
+// ==============================================================================
+
+fn phys_sqrt(x: f64) -> f64 {
+    if x <= 0.0 { return 0.0 }
+    var g = x * 0.5
+    if g < 1.0 { g = 1.0 }
+    var i = 0
+    while i < 20 { g = 0.5 * (g + x / g); i += 1 }
+    return g
+}
+
+pub const SHAPE_CIRCLE: i32 = 1
+pub const SHAPE_AABB: i32   = 2
+
+pub struct RigidBody2D {
+    pub shape: i32,
+    pub x: f64,
+    pub y: f64,
+    pub vx: f64,
+    pub vy: f64,
+    pub half_w: f64, // radius for circle
+    pub half_h: f64,
+    pub inv_mass: f64,
+    pub restitution: f64,
+}
+
+impl RigidBody2D {
+    pub fn circle(x: f64, y: f64, radius: f64, mass: f64, restitution: f64) -> RigidBody2D {
+        let im = if mass > 0.0 { 1.0 / mass } else { 0.0 }
+        return RigidBody2D { shape: SHAPE_CIRCLE, x: x, y: y, vx: 0.0, vy: 0.0, half_w: radius, half_h: radius, inv_mass: im, restitution: restitution }
+    }
+
+    pub fn aabb(x: f64, y: f64, half_w: f64, half_h: f64, mass: f64, restitution: f64) -> RigidBody2D {
+        let im = if mass > 0.0 { 1.0 / mass } else { 0.0 }
+        return RigidBody2D { shape: SHAPE_AABB, x: x, y: y, vx: 0.0, vy: 0.0, half_w: half_w, half_h: half_h, inv_mass: im, restitution: restitution }
+    }
+}
+
+pub struct PhysicsWorld {
+    pub bodies: Vec<RigidBody2D>,
+    pub gravity_x: f64,
+    pub gravity_y: f64,
+    pub collision_count: usize,
+}
+
+impl PhysicsWorld {
+    pub fn new(gx: f64, gy: f64) -> PhysicsWorld {
+        return PhysicsWorld { bodies: Vec.new(), gravity_x: gx, gravity_y: gy, collision_count: 0usize }
+    }
+
+    pub fn add_body(var self, b: RigidBody2D) -> usize {
+        let id = self.bodies.len
+        self.bodies.push(b)
+        return id
+    }
+
+    pub fn step(var self, dt: f64) {
+        self.collision_count = 0usize
+        for i in 0usize..self.bodies.len {
+            if self.bodies.ptr[i].inv_mass > 0.0 {
+                self.bodies.ptr[i].vx += self.gravity_x * dt
+                self.bodies.ptr[i].vy += self.gravity_y * dt
+                self.bodies.ptr[i].x += self.bodies.ptr[i].vx * dt
+                self.bodies.ptr[i].y += self.bodies.ptr[i].vy * dt
+            }
+        }
+        // Pairwise impulse resolution
+        var i: usize = 0usize
+        while i < self.bodies.len {
+            var j = i + 1usize
+            while j < self.bodies.len {
+                let im_a = self.bodies.ptr[i].inv_mass
+                let im_b = self.bodies.ptr[j].inv_mass
+                if im_a + im_b > 0.0 {
+                    let dx = self.bodies.ptr[j].x - self.bodies.ptr[i].x
+                    let dy = self.bodies.ptr[j].y - self.bodies.ptr[i].y
+                    if self.bodies.ptr[i].shape == SHAPE_CIRCLE && self.bodies.ptr[j].shape == SHAPE_CIRCLE {
+                        let r_sum = self.bodies.ptr[i].half_w + self.bodies.ptr[j].half_w
+                        let dist_sq = dx * dx + dy * dy
+                        if dist_sq < r_sum * r_sum {
+                            let dist = phys_sqrt(dist_sq)
+                            var nx = 1.0
+                            var ny = 0.0
+                            if dist > 0.000001 { nx = dx / dist; ny = dy / dist }
+                            let pen = r_sum - dist
+                            let tot_im = im_a + im_b
+                            self.bodies.ptr[i].x -= nx * pen * (im_a / tot_im)
+                            self.bodies.ptr[i].y -= ny * pen * (im_a / tot_im)
+                            self.bodies.ptr[j].x += nx * pen * (im_b / tot_im)
+                            self.bodies.ptr[j].y += ny * pen * (im_b / tot_im)
+                            let rvx = self.bodies.ptr[j].vx - self.bodies.ptr[i].vx
+                            let rvy = self.bodies.ptr[j].vy - self.bodies.ptr[i].vy
+                            let vn = rvx * nx + rvy * ny
+                            if vn < 0.0 {
+                                let e = if self.bodies.ptr[i].restitution < self.bodies.ptr[j].restitution { self.bodies.ptr[i].restitution } else { self.bodies.ptr[j].restitution }
+                                let j_imp = -(1.0 + e) * vn / tot_im
+                                self.bodies.ptr[i].vx -= j_imp * im_a * nx
+                                self.bodies.ptr[i].vy -= j_imp * im_a * ny
+                                self.bodies.ptr[j].vx += j_imp * im_b * nx
+                                self.bodies.ptr[j].vy += j_imp * im_b * ny
+                                self.collision_count += 1usize
+                            }
+                        }
+                    } else {
+                        // AABB overlap check
+                        let ox = self.bodies.ptr[i].half_w + self.bodies.ptr[j].half_w - (if dx < 0.0 { -dx } else { dx })
+                        let oy = self.bodies.ptr[i].half_h + self.bodies.ptr[j].half_h - (if dy < 0.0 { -dy } else { dy })
+                        if ox > 0.0 && oy > 0.0 {
+                            let tot_im = im_a + im_b
+                            let e = if self.bodies.ptr[i].restitution < self.bodies.ptr[j].restitution { self.bodies.ptr[i].restitution } else { self.bodies.ptr[j].restitution }
+                            if ox < oy {
+                                let nx = if dx < 0.0 { -1.0 } else { 1.0 }
+                                self.bodies.ptr[i].x -= nx * ox * (im_a / tot_im)
+                                self.bodies.ptr[j].x += nx * ox * (im_b / tot_im)
+                                let vn = (self.bodies.ptr[j].vx - self.bodies.ptr[i].vx) * nx
+                                if vn < 0.0 {
+                                    let j_imp = -(1.0 + e) * vn / tot_im
+                                    self.bodies.ptr[i].vx -= j_imp * im_a * nx
+                                    self.bodies.ptr[j].vx += j_imp * im_b * nx
+                                    self.collision_count += 1usize
+                                }
+                            } else {
+                                let ny = if dy < 0.0 { -1.0 } else { 1.0 }
+                                self.bodies.ptr[i].y -= ny * oy * (im_a / tot_im)
+                                self.bodies.ptr[j].y += ny * oy * (im_b / tot_im)
+                                let vn = (self.bodies.ptr[j].vy - self.bodies.ptr[i].vy) * ny
+                                if vn < 0.0 {
+                                    let j_imp = -(1.0 + e) * vn / tot_im
+                                    self.bodies.ptr[i].vy -= j_imp * im_a * ny
+                                    self.bodies.ptr[j].vy += j_imp * im_b * ny
+                                    self.collision_count += 1usize
+                                }
+                            }
+                        }
+                    }
+                }
+                j += 1usize
+            }
+            i += 1usize
+        }
+    }
+}

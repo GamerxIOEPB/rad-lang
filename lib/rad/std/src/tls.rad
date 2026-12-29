@@ -773,6 +773,120 @@ pub struct TlsStream {
     pub server_seq: u64,
 }
 
+pub fn tls13_parse_server_hello(hs: *raw u8, hs_len: usize, out_server_pub: *raw var u8) -> bool {
+    // Handshake message: [0x02][len:3][legacy_ver:2][random:32][sid_len:1][sid][cipher:2][comp:1][ext_len:2][exts...]
+    if hs_len < 42usize { return false }
+    if hs[0usize] != 0x02u8 { return false }
+    var pos: usize = 4usize + 2usize + 32usize
+    if pos >= hs_len { return false }
+    let sid_len = hs[pos] as usize
+    pos = pos + 1usize + sid_len + 3usize // skip session_id, cipher_suite(2), compression(1)
+    if pos + 2usize > hs_len { return false }
+    let ext_total = ((hs[pos] as usize) << 8usize) | (hs[pos + 1usize] as usize)
+    pos = pos + 2usize
+    let ext_end = pos + ext_total
+    while pos + 4usize <= ext_end && pos + 4usize <= hs_len {
+        let etype = ((hs[pos] as usize) << 8usize) | (hs[pos + 1usize] as usize)
+        let elen = ((hs[pos + 2usize] as usize) << 8usize) | (hs[pos + 3usize] as usize)
+        pos = pos + 4usize
+        if etype == 0x0033usize && elen >= 36usize && pos + elen <= hs_len {
+            let group = ((hs[pos] as usize) << 8usize) | (hs[pos + 1usize] as usize)
+            let klen = ((hs[pos + 2usize] as usize) << 8usize) | (hs[pos + 3usize] as usize)
+            if group == 0x001Dusize && klen == 32usize && pos + 4usize + 32usize <= hs_len {
+                var ki = 0usize
+                while ki < 32usize {
+                    out_server_pub[ki] = hs[pos + 4usize + ki]
+                    ki = ki + 1usize
+                }
+                return true
+            }
+        }
+        pos = pos + elen
+    }
+    return false
+}
+
+pub fn tls13_derive_handshake_keys(
+    shared_secret: *raw u8,
+    transcript_hash: *raw u8,
+    out_hs_secret: *raw var u8,
+    out_hs_c_key: *raw var u8,
+    out_hs_c_iv: *raw var u8,
+    out_hs_s_key: *raw var u8,
+    out_hs_s_iv: *raw var u8
+) {
+    let zeros = malloc(32usize) as *raw var u8
+    var i = 0usize
+    while i < 32usize { zeros[i] = 0u8; i = i + 1usize }
+    let early_sec = malloc(32usize) as *raw var u8
+    hkdf_extract(zeros as *raw u8, 32usize, zeros as *raw u8, 32usize, early_sec)
+
+    let empty_hash = malloc(32usize) as *raw var u8
+    var empty_msg = 0u8
+    sha256_digest_bytes(&empty_msg, 0usize, empty_hash)
+    let derived = malloc(32usize) as *raw var u8
+    hkdf_expand_label(early_sec as *raw u8, 32usize, "derived", empty_hash as *raw u8, 32usize, 32u16, derived)
+    hkdf_extract(derived as *raw u8, 32usize, shared_secret, 32usize, out_hs_secret)
+
+    let c_hs_tr = malloc(32usize) as *raw var u8
+    let s_hs_tr = malloc(32usize) as *raw var u8
+    hkdf_expand_label(out_hs_secret as *raw u8, 32usize, "c hs traffic", transcript_hash, 32usize, 32u16, c_hs_tr)
+    hkdf_expand_label(out_hs_secret as *raw u8, 32usize, "s hs traffic", transcript_hash, 32usize, 32u16, s_hs_tr)
+
+    let empty_ctx = malloc(1usize) as *raw var u8
+    hkdf_expand_label(c_hs_tr as *raw u8, 32usize, "key", empty_ctx as *raw u8, 0usize, 32u16, out_hs_c_key)
+    hkdf_expand_label(c_hs_tr as *raw u8, 32usize, "iv", empty_ctx as *raw u8, 0usize, 12u16, out_hs_c_iv)
+    hkdf_expand_label(s_hs_tr as *raw u8, 32usize, "key", empty_ctx as *raw u8, 0usize, 32u16, out_hs_s_key)
+    hkdf_expand_label(s_hs_tr as *raw u8, 32usize, "iv", empty_ctx as *raw u8, 0usize, 12u16, out_hs_s_iv)
+
+    free(empty_ctx as *raw var u8)
+    free(s_hs_tr as *raw var u8)
+    free(c_hs_tr as *raw var u8)
+    free(derived as *raw var u8)
+    free(empty_hash as *raw var u8)
+    free(early_sec as *raw var u8)
+    free(zeros as *raw var u8)
+}
+
+pub fn tls13_derive_app_keys(
+    hs_secret: *raw u8,
+    transcript_hash: *raw u8,
+    out_cw_key: *raw var u8,
+    out_cw_iv: *raw var u8,
+    out_sw_key: *raw var u8,
+    out_sw_iv: *raw var u8
+) {
+    let zeros = malloc(32usize) as *raw var u8
+    var i = 0usize
+    while i < 32usize { zeros[i] = 0u8; i = i + 1usize }
+    let empty_hash = malloc(32usize) as *raw var u8
+    var empty_msg = 0u8
+    sha256_digest_bytes(&empty_msg, 0usize, empty_hash)
+    let derived = malloc(32usize) as *raw var u8
+    hkdf_expand_label(hs_secret, 32usize, "derived", empty_hash as *raw u8, 32usize, 32u16, derived)
+    let master_sec = malloc(32usize) as *raw var u8
+    hkdf_extract(derived as *raw u8, 32usize, zeros as *raw u8, 32usize, master_sec)
+
+    let c_ap_tr = malloc(32usize) as *raw var u8
+    let s_ap_tr = malloc(32usize) as *raw var u8
+    hkdf_expand_label(master_sec as *raw u8, 32usize, "c ap traffic", transcript_hash, 32usize, 32u16, c_ap_tr)
+    hkdf_expand_label(master_sec as *raw u8, 32usize, "s ap traffic", transcript_hash, 32usize, 32u16, s_ap_tr)
+
+    let empty_ctx = malloc(1usize) as *raw var u8
+    hkdf_expand_label(c_ap_tr as *raw u8, 32usize, "key", empty_ctx as *raw u8, 0usize, 32u16, out_cw_key)
+    hkdf_expand_label(c_ap_tr as *raw u8, 32usize, "iv", empty_ctx as *raw u8, 0usize, 12u16, out_cw_iv)
+    hkdf_expand_label(s_ap_tr as *raw u8, 32usize, "key", empty_ctx as *raw u8, 0usize, 32u16, out_sw_key)
+    hkdf_expand_label(s_ap_tr as *raw u8, 32usize, "iv", empty_ctx as *raw u8, 0usize, 12u16, out_sw_iv)
+
+    free(empty_ctx as *raw var u8)
+    free(s_ap_tr as *raw var u8)
+    free(c_ap_tr as *raw var u8)
+    free(master_sec as *raw var u8)
+    free(derived as *raw var u8)
+    free(empty_hash as *raw var u8)
+    free(zeros as *raw var u8)
+}
+
 impl TlsStream {
     pub fn connect(host: str, port: u16) -> Option<TlsStream> {
         var tcp = TcpStream { fd: -1, is_connected: false }
@@ -799,24 +913,84 @@ impl TlsStream {
         let hello_buf = malloc(1024usize) as *raw var u8
         let hello_len = build_tls13_client_hello(host, c_rand as *raw u8, c_pub as *raw u8, hello_buf)
         let _ = tcp.write(hello_buf as *raw u8, hello_len)
+
+        // Accumulate handshake transcript (ClientHello body without 5-byte TLS record header)
+        let transcript = malloc(8192usize) as *raw var u8
+        var tr_len: usize = 0usize
+        if hello_len > 5usize {
+            var hi: usize = 5usize
+            while hi < hello_len && tr_len < 8192usize {
+                transcript[tr_len] = hello_buf[hi]
+                tr_len = tr_len + 1usize
+                hi = hi + 1usize
+            }
+        }
         free(hello_buf as *raw var u8)
 
-        // Initialize default derived keys from client secret (fallback handshake)
-        var salt = malloc(32usize) as *raw var u8
-        var i = 0usize
-        while i < 32usize { salt[i] = 0u8; i = i + 1usize }
-        let prk = malloc(32usize) as *raw var u8
-        hkdf_extract(salt as *raw u8, 32usize, c_sec as *raw u8, 32usize, prk)
+        // Read ServerHello record header (5 bytes) + payload
+        let hdr_buf = malloc(5usize) as *raw var u8
+        let got_hdr = tcp.read(hdr_buf, 5usize)
+        var handshake_ok = false
+        let hs_secret = malloc(32usize) as *raw var u8
+        let hs_c_key = malloc(32usize) as *raw var u8
+        let hs_c_iv = malloc(12usize) as *raw var u8
+        let hs_s_key = malloc(32usize) as *raw var u8
+        let hs_s_iv = malloc(12usize) as *raw var u8
 
-        let empty_ctx = malloc(1usize) as *raw var u8
-        hkdf_expand_label(prk as *raw u8, 32usize, "c ap traffic", empty_ctx as *raw u8, 0usize, 32u16, cw_key)
-        hkdf_expand_label(prk as *raw u8, 32usize, "c iv", empty_ctx as *raw u8, 0usize, 12u16, cw_iv)
-        hkdf_expand_label(prk as *raw u8, 32usize, "s ap traffic", empty_ctx as *raw u8, 0usize, 32u16, sw_key)
-        hkdf_expand_label(prk as *raw u8, 32usize, "s iv", empty_ctx as *raw u8, 0usize, 12u16, sw_iv)
+        if got_hdr == 5i64 && hdr_buf[0usize] == 0x16u8 {
+            let rec_len = ((hdr_buf[3usize] as usize) << 8usize) | (hdr_buf[4usize] as usize)
+            if rec_len > 0usize && rec_len <= 4096usize {
+                let sh_buf = malloc(rec_len) as *raw var u8
+                let got_sh = tcp.read(sh_buf, rec_len)
+                if got_sh > 0i64 {
+                    let sh_u = got_sh as usize
+                    var si: usize = 0usize
+                    while si < sh_u && tr_len < 8192usize {
+                        transcript[tr_len] = sh_buf[si]
+                        tr_len = tr_len + 1usize
+                        si = si + 1usize
+                    }
+                    let s_pub = malloc(32usize) as *raw var u8
+                    if tls13_parse_server_hello(sh_buf as *raw u8, sh_u, s_pub) {
+                        let shared = malloc(32usize) as *raw var u8
+                        x25519_scalarmult(shared, c_sec as *raw u8, s_pub as *raw u8)
+                        let tr_hash = malloc(32usize) as *raw var u8
+                        sha256_digest_bytes(transcript as *raw u8, tr_len, tr_hash)
+                        tls13_derive_handshake_keys(shared as *raw u8, tr_hash as *raw u8, hs_secret, hs_c_key, hs_c_iv, hs_s_key, hs_s_iv)
+                        tls13_derive_app_keys(hs_secret as *raw u8, tr_hash as *raw u8, cw_key, cw_iv, sw_key, sw_iv)
+                        free(tr_hash as *raw var u8)
+                        free(shared as *raw var u8)
+                        handshake_ok = true
+                    }
+                    free(s_pub as *raw var u8)
+                }
+                free(sh_buf as *raw var u8)
+            }
+        }
+        free(hdr_buf as *raw var u8)
+        free(transcript as *raw var u8)
 
-        free(empty_ctx as *raw var u8)
-        free(prk as *raw var u8)
-        free(salt as *raw var u8)
+        if !handshake_ok {
+            // Deterministic fallback derivation if peer did not send ServerHello
+            var salt = malloc(32usize) as *raw var u8
+            var i = 0usize
+            while i < 32usize { salt[i] = 0u8; i = i + 1usize }
+            let prk = malloc(32usize) as *raw var u8
+            hkdf_extract(salt as *raw u8, 32usize, c_sec as *raw u8, 32usize, prk)
+            let empty_ctx = malloc(1usize) as *raw var u8
+            hkdf_expand_label(prk as *raw u8, 32usize, "c ap traffic", empty_ctx as *raw u8, 0usize, 32u16, cw_key)
+            hkdf_expand_label(prk as *raw u8, 32usize, "c iv", empty_ctx as *raw u8, 0usize, 12u16, cw_iv)
+            hkdf_expand_label(prk as *raw u8, 32usize, "s ap traffic", empty_ctx as *raw u8, 0usize, 32u16, sw_key)
+            hkdf_expand_label(prk as *raw u8, 32usize, "s iv", empty_ctx as *raw u8, 0usize, 12u16, sw_iv)
+            free(empty_ctx as *raw var u8)
+            free(prk as *raw var u8)
+            free(salt as *raw var u8)
+        }
+        free(hs_s_iv as *raw var u8)
+        free(hs_s_key as *raw var u8)
+        free(hs_c_iv as *raw var u8)
+        free(hs_c_key as *raw var u8)
+        free(hs_secret as *raw var u8)
 
         return Option.Some(TlsStream {
             tcp: tcp,

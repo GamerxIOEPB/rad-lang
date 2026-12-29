@@ -786,6 +786,7 @@ impl Codegen {
                 }
                 bi = bi + 1usize
             }
+            return ""
         }
         var si = 0usize
         while si < self.parser.stmts.len {

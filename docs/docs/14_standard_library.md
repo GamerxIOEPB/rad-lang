@@ -154,19 +154,22 @@ fn main() -> i32 {
 - **`bitset.rad`**: Dynamic compact bitsets with bitwise set algebra (`and`, `or`, `xor`, popcount).
 - **`hex.rad` & `base32.rad`**: Hexadecimal and RFC 4648 Base32 codecs.
 - **`ringbuf.rad` & `bloom.rad`**: Fixed-capacity `RingBuffer` and `CountingBloom` filter.
+- **`ini.rad` & `glob.rad`**: Sectioned `.ini` configuration parser/serializer and `*`/`**`/`[a-z]` wildcard glob matcher.
 
 ---
 
 ## 14.4 Built-in Ecosystem Packages (`lib/rad/`)
 
-Rad v0.2.6 bundles **37** self-contained library packages directly under `lib/rad/` with zero external dependencies:
+Rad v0.2.6 bundles **43** self-contained library packages directly under `lib/rad/` with zero external dependencies:
 
-- **Systems, Networking & Data**: `rad-json`, `rad-toml`, `rad-yaml`, `rad-xml`, `rad-msgpack`, `rad-http`, `rad-net`, `rad-sql`, `rad-sqlite`, `rad-parquet`, `rad-zip`, `rad-diff`, `rad-markdown`, `rad-tmpl`, `rad-cron`, `rad-crdt`, `rad-pdf`, `rad-cli`, `rad-args`, `rad-log`, `rad-fmt`, `rad-sync`, `rad-time`, `rad-math`, `rad-test`, `rad-raft`
-- **Graphics, Audio, GPU & UI**: `rad-tui`, `rad-gfx`, `rad-gui`, `rad-gpu`, `rad-sound`, `rad-image`, `rad-font`, `rad-dsp`
+- **Systems, Networking & Data**: `rad-json`, `rad-toml`, `rad-yaml`, `rad-xml`, `rad-msgpack`, `rad-proto`, `rad-table`, `rad-http`, `rad-net`, `rad-sql`, `rad-sqlite`, `rad-parquet`, `rad-zip`, `rad-diff`, `rad-markdown`, `rad-tmpl`, `rad-cron`, `rad-crdt`, `rad-pdf`, `rad-cli`, `rad-args`, `rad-log`, `rad-fmt`, `rad-sync`, `rad-time`, `rad-math`, `rad-test`, `rad-raft`
+- **Graphics, Audio, Physics, GPU & UI**: `rad-tui`, `rad-gfx`, `rad-svg`, `rad-physics`, `rad-gui`, `rad-gpu`, `rad-sound`, `rad-image`, `rad-font`, `rad-dsp`
 - **Security, WebAssembly, AI & Algorithms**:
   - `rad-crypto`: SHA-256, HMAC-SHA256, HKDF, ChaCha20, AEAD Box
+  - `rad-pki`: ASN.1 DER/TLV parser/encoder, OID decoder, and X.509 v3 certificate parser
   - `rad-zk`: Zero-knowledge proof primitives
-  - `rad-wasm`: WebAssembly binary decoder, WASI preview1 host runtime (`fd_write`, `args_get`, `clock_time_get`, `proc_exit`), and sandboxed VM (`wasm32-unknown-unknown` & `wasm32-wasi`)
+  - `rad-wasm`: WebAssembly binary decoder (`call_indirect`, `memory.grow`, `f64.*`), WASI preview1 host runtime, and sandboxed VM (`rad wasm` CLI runner)
+  - `rad-eval`: Sandboxed expression & rule-engine evaluator with variable bindings and fuel metering
   - `rad-ml`: Tensor linear algebra (`matmul`, `softmax`) and reverse-mode autograd `Tape`
   - `rad-ecs`: Generational Entity Component System (`World`, `SparseSet`, event bus)
   - `rad-search`: BM25 `InvertedIndex`, `VectorIndex` cosine similarity, and Reciprocal Rank Fusion

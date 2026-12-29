@@ -83,6 +83,9 @@ struct FunctionDef {
     source_id: usize,
     default_exprs: Vec<usize>,
     fn_line: i64,
+    type_params: Vec<String>,
+    type_bounds: Vec<String>,
+    is_pub: bool,
 }
 
 struct TraitMethodDef {
@@ -108,6 +111,9 @@ struct StructDef {
     struct_name: String,
     field_names: Vec<String>,
     field_types: Vec<String>,
+    type_params: Vec<String>,
+    type_bounds: Vec<String>,
+    is_pub: bool,
 }
 
 struct MatchArm {

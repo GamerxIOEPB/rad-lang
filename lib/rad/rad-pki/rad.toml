@@ -1,0 +1,9 @@
+[package]
+name = "rad-pki"
+version = "0.2.6"
+description = "ASN.1 DER/PEM codec, X.509 v3 certificate parser, and PKI primitives in pure Rad"
+license = "MIT"
+authors = ["Rad Authors"]
+
+[lib]
+path = "src/lib.rad"

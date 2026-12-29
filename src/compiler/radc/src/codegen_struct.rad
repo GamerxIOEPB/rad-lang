@@ -253,6 +253,198 @@ impl Codegen {
         return ""
     }
 
+    fn parse_generic_type_args(self, ty_str: str) -> Vec<String> {
+        var res = Vec.new()
+        if !str_contains(ty_str, "<") { return res }
+        let p = ty_str as *raw u8
+        let slen = str_len(ty_str)
+        var start_lt = 0usize
+        while start_lt < slen && p[start_lt] != 60u8 {
+            start_lt = start_lt + 1usize
+        }
+        if start_lt >= slen { return res }
+        var pos = start_lt + 1usize
+        var cur_arg = String.new()
+        var depth = 0i64
+        while pos < slen {
+            let b = p[pos]
+            if b == 60u8 {
+                depth = depth + 1i64
+                cur_arg.push_byte(b)
+            } else if b == 62u8 {
+                if depth == 0i64 {
+                    if cur_arg.len() > 0usize {
+                        cur_arg.push_byte(0u8)
+                        res.push(cur_arg)
+                    }
+                    break
+                } else {
+                    depth = depth - 1i64
+                    cur_arg.push_byte(b)
+                }
+            } else if b == 44u8 && depth == 0i64 {
+                cur_arg.push_byte(0u8)
+                res.push(cur_arg)
+                cur_arg = String.new()
+            } else if b != 32u8 || cur_arg.len() > 0usize {
+                cur_arg.push_byte(b)
+            }
+            pos = pos + 1usize
+        }
+        return res
+    }
+
+    fn substitute_type_params(self, raw_ty: str, tparams: Vec<String>, targs: Vec<String>) -> str {
+        if tparams.len == 0usize || targs.len == 0usize { return raw_ty }
+        var k = 0usize
+        while k < tparams.len && k < targs.len {
+            if str_eq(raw_ty, tparams.ptr[k].as_ptr() as str) {
+                return targs.ptr[k].as_ptr() as str
+            }
+            k = k + 1usize
+        }
+        // Compound type token replacement (e.g. Vec<V>, Option<T>, *raw T, Pair<B, A>)
+        if !str_contains(raw_ty, "<") && !str_starts_with(raw_ty, "*") && !str_starts_with(raw_ty, "[]") {
+            return raw_ty
+        }
+        var out = String.new()
+        let p = raw_ty as *raw u8
+        let rlen = str_len(raw_ty)
+        var i = 0usize
+        while i < rlen {
+            let c = p[i]
+            if (c >= 65u8 && c <= 90u8) || (c >= 97u8 && c <= 122u8) || c == 95u8 {
+                var tok = String.new()
+                while i < rlen {
+                    let ch = p[i]
+                    if (ch >= 65u8 && ch <= 90u8) || (ch >= 97u8 && ch <= 122u8) || (ch >= 48u8 && ch <= 57u8) || ch == 95u8 {
+                        tok.push_byte(ch)
+                        i = i + 1usize
+                    } else {
+                        break
+                    }
+                }
+                tok.push_byte(0u8)
+                let ts = tok.as_ptr() as str
+                var replaced = false
+                var pk = 0usize
+                while pk < tparams.len && pk < targs.len {
+                    if str_eq(ts, tparams.ptr[pk].as_ptr() as str) {
+                        out.push_str(targs.ptr[pk].as_ptr() as str)
+                        replaced = true
+                        break
+                    }
+                    pk = pk + 1usize
+                }
+                if !replaced {
+                    out.push_str(ts)
+                }
+            } else {
+                out.push_byte(c)
+                i = i + 1usize
+            }
+        }
+        out.push_byte(0u8)
+        return out.as_ptr() as str
+    }
+
+    fn type_implements_trait(self, concrete_ty: str, trait_name: str) -> bool {
+        let clean_c = self.clean_type_name(concrete_ty)
+        if str_len(clean_c) == 0usize { return true }
+        var ti = 0usize
+        while ti < self.parser.trait_impls.len {
+            let imp = self.parser.trait_impls.ptr[ti]
+            if str_eq(imp.trait_name.as_ptr() as str, trait_name) && str_eq(imp.target_struct_name.as_ptr() as str, clean_c) {
+                return true
+            }
+            ti = ti + 1usize
+        }
+        // Built-in primitive support for Debug / Clone / PartialEq / Eq
+        if str_eq(trait_name, "Debug") || str_eq(trait_name, "Clone") || str_eq(trait_name, "PartialEq") || str_eq(trait_name, "Eq") {
+            if str_eq(clean_c, "i8") || str_eq(clean_c, "i16") || str_eq(clean_c, "i32") || str_eq(clean_c, "i64") ||
+               str_eq(clean_c, "u8") || str_eq(clean_c, "u16") || str_eq(clean_c, "u32") || str_eq(clean_c, "u64") ||
+               str_eq(clean_c, "usize") || str_eq(clean_c, "isize") || str_eq(clean_c, "bool") ||
+               str_eq(clean_c, "str") || str_eq(clean_c, "String") ||
+               (str_eq(clean_c, "f32") && !str_eq(trait_name, "Eq")) ||
+               (str_eq(clean_c, "f64") && !str_eq(trait_name, "Eq")) {
+                return true
+            }
+        }
+        // Check if @derive synthesized <Type>__debug / __clone / __eq
+        if str_eq(trait_name, "Debug") || str_eq(trait_name, "Clone") || str_eq(trait_name, "PartialEq") || str_eq(trait_name, "Eq") {
+            var mname = String.from_str(clean_c)
+            if str_eq(trait_name, "Debug") { mname.push_str("__debug") }
+            else if str_eq(trait_name, "Clone") { mname.push_str("__clone") }
+            else { mname.push_str("__eq") }
+            mname.push_byte(0u8)
+            var fi = 0usize
+            while fi < self.parser.functions.len {
+                if str_eq(self.parser.functions.ptr[fi].fn_name.as_ptr() as str, mname.as_ptr() as str) {
+                    return true
+                }
+                fi = fi + 1usize
+            }
+        }
+        return false
+    }
+
+    fn check_fn_generic_bounds(var self, fdef: FunctionDef, arg_exprs: Vec<usize>, call_expr_id: usize) {
+        if fdef.type_params.len == 0usize || fdef.type_bounds.len == 0usize { return }
+        var tp_i = 0usize
+        while tp_i < fdef.type_params.len && tp_i < fdef.type_bounds.len {
+            let b_str = fdef.type_bounds.ptr[tp_i].as_ptr() as str
+            if str_len(b_str) > 0usize {
+                let tp_name = fdef.type_params.ptr[tp_i].as_ptr() as str
+                var inferred_ty = ""
+                var pi = 0usize
+                while pi < fdef.param_types.len && pi < arg_exprs.len {
+                    if str_eq(fdef.param_types.ptr[pi].as_ptr() as str, tp_name) {
+                        inferred_ty = self.get_expr_struct_name(arg_exprs.ptr[pi])
+                        if str_len(inferred_ty) == 0usize {
+                            let ae = self.parser.exprs.ptr[arg_exprs.ptr[pi]]
+                            if ae.kind == EXPR_INT { inferred_ty = "i64" }
+                            else if ae.kind == EXPR_BOOL { inferred_ty = "bool" }
+                            else if ae.kind == EXPR_STR { inferred_ty = "str" }
+                            else if ae.kind == EXPR_FLOAT { inferred_ty = "f64" }
+                            else if ae.kind == EXPR_IDENT { inferred_ty = self.get_raw_var_type(ae.str_val.as_ptr() as str) }
+                        }
+                        break
+                    }
+                    pi = pi + 1usize
+                }
+                if str_len(inferred_ty) > 0usize {
+                    let bp = b_str as *raw u8
+                    let blen = str_len(b_str)
+                    var pos = 0usize
+                    while pos < blen {
+                        var tr = String.new()
+                        while pos < blen && bp[pos] != 43u8 {
+                            if bp[pos] != 32u8 { tr.push_byte(bp[pos]) }
+                            pos = pos + 1usize
+                        }
+                        if pos < blen && bp[pos] == 43u8 { pos = pos + 1usize }
+                        tr.push_byte(0u8)
+                        let tr_s = tr.as_ptr() as str
+                        if str_len(tr_s) > 0usize && !self.type_implements_trait(inferred_ty, tr_s) {
+                            var err = String.new()
+                            err.push_str("the trait bound '")
+                            err.push_str(inferred_ty)
+                            err.push_str(": ")
+                            err.push_str(tr_s)
+                            err.push_str("' is not satisfied in call to '")
+                            err.push_str(fdef.fn_name.as_ptr() as str)
+                            err.push_str("'")
+                            let sid = self.parser.expr_source_ids.ptr[call_expr_id]
+                            let ex = self.parser.exprs.ptr[call_expr_id]
+                            self.parser.report_error_span_for_source(sid, "E0033", err.as_ptr() as str, ex.expr_line, ex.expr_col, 1i64)
+                        }
+                    }
+                }
+            }
+            tp_i = tp_i + 1usize
+        }
+    }
+
     fn get_monomorphized_field_type(self, sdef: StructDef, s_type: str, fi: usize) -> str {
         if fi >= sdef.field_types.len {
             return ""
@@ -261,15 +453,30 @@ impl Codegen {
         if !str_contains(s_type, "<") {
             return raw_fty
         }
+        // Fast-path: concrete primitive/builtin field types need zero heap allocations
+        if str_eq(raw_fty, "i64") || str_eq(raw_fty, "i32") || str_eq(raw_fty, "u8") ||
+           str_eq(raw_fty, "u64") || str_eq(raw_fty, "usize") || str_eq(raw_fty, "bool") ||
+           str_eq(raw_fty, "str") || str_eq(raw_fty, "String") || str_eq(raw_fty, "f64") ||
+           str_eq(raw_fty, "f32") || str_eq(raw_fty, "void") {
+            return raw_fty
+        }
+        if sdef.type_params.len >= 2usize {
+            let targs = self.parse_generic_type_args(s_type)
+            if targs.len > 0usize {
+                let sub = self.substitute_type_params(raw_fty, sdef.type_params, targs)
+                if !str_eq(sub, raw_fty) {
+                    return sub
+                }
+            }
+        }
+        // Positional fallback (allocates only for the matching arg_idx == fi)
         let p = s_type as *raw u8
         let slen = str_len(s_type)
         var start_lt = 0usize
-        while start_lt < slen && p[start_lt] != 60u8 { // '<'
+        while start_lt < slen && p[start_lt] != 60u8 {
             start_lt = start_lt + 1usize
         }
-        if start_lt >= slen {
-            return raw_fty
-        }
+        if start_lt >= slen { return raw_fty }
         start_lt = start_lt + 1usize
         var cur_arg = String.new()
         var arg_idx = 0usize
@@ -277,10 +484,10 @@ impl Codegen {
         var pos = start_lt
         while pos < slen {
             let b = p[pos]
-            if b == 60u8 { // '<'
+            if b == 60u8 {
                 depth = depth + 1i64
-                cur_arg.push_byte(b)
-            } else if b == 62u8 { // '>'
+                if arg_idx == fi { cur_arg.push_byte(b) }
+            } else if b == 62u8 {
                 if depth == 0i64 {
                     if arg_idx == fi {
                         cur_arg.push_byte(0u8)
@@ -289,16 +496,15 @@ impl Codegen {
                     break
                 } else {
                     depth = depth - 1i64
-                    cur_arg.push_byte(b)
+                    if arg_idx == fi { cur_arg.push_byte(b) }
                 }
-            } else if b == 44u8 && depth == 0i64 { // ','
+            } else if b == 44u8 && depth == 0i64 {
                 if arg_idx == fi {
                     cur_arg.push_byte(0u8)
                     return cur_arg.as_ptr() as str
                 }
                 arg_idx = arg_idx + 1usize
-                cur_arg = String.new()
-            } else if b != 32u8 || cur_arg.len() > 0usize {
+            } else if arg_idx == fi && (b != 32u8 || cur_arg.len() > 0usize) {
                 cur_arg.push_byte(b)
             }
             pos = pos + 1usize

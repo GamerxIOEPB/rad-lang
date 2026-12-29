@@ -1,0 +1,93 @@
+// ==============================================================================
+// Rad Standard Library: Wildcard & Glob Pattern Matcher (std::glob)
+// Pure-Rad *, ?, [a-z], [!..], and ** recursive path matching.
+// ==============================================================================
+
+fn glob_str_len(s: str) -> usize {
+    let p = s as *raw u8
+    var i: usize = 0usize
+    while p[i] != 0u8 { i += 1usize }
+    return i
+}
+
+fn glob_match_class(pat: *raw u8, plen: usize, p_idx: usize, ch: u8, var next_p: *raw var usize) -> bool {
+    var i = p_idx + 1usize
+    var negate = false
+    if i < plen && (pat[i] == 33u8 || pat[i] == 94u8) { // '!' or '^'
+        negate = true
+        i += 1usize
+    }
+    var matched = false
+    while i < plen && pat[i] != 93u8 { // ']'
+        if i + 2usize < plen && pat[i + 1usize] == 45u8 && pat[i + 2usize] != 93u8 {
+            let lo = pat[i]
+            let hi = pat[i + 2usize]
+            if ch >= lo && ch <= hi { matched = true }
+            i += 3usize
+        } else {
+            if ch == pat[i] { matched = true }
+            i += 1usize
+        }
+    }
+    if i < plen && pat[i] == 93u8 { i += 1usize }
+    next_p[0] = i
+    if negate { return !matched }
+    return matched
+}
+
+fn glob_match_impl(pat: *raw u8, plen: usize, pi: usize, txt: *raw u8, tlen: usize, ti: usize) -> bool {
+    var p = pi
+    var t = ti
+    while p < plen {
+        if pat[p] == 42u8 { // '*'
+            if p + 1usize < plen && pat[p + 1usize] == 42u8 { // '**'
+                while p < plen && pat[p] == 42u8 { p += 1usize }
+                if p < plen && pat[p] == 47u8 { p += 1usize }
+                var k = t
+                while k <= tlen {
+                    if glob_match_impl(pat, plen, p, txt, tlen, k) { return true }
+                    k += 1usize
+                }
+                return false
+            }
+            while p < plen && pat[p] == 42u8 { p += 1usize }
+            var k = t
+            while k <= tlen {
+                if glob_match_impl(pat, plen, p, txt, tlen, k) { return true }
+                if k < tlen && txt[k] == 47u8 { break } // single '*' stops at '/'
+                k += 1usize
+            }
+            return false
+        } else if pat[p] == 63u8 { // '?'
+            if t >= tlen || txt[t] == 47u8 { return false }
+            p += 1usize
+            t += 1usize
+        } else if pat[p] == 91u8 { // '['
+            if t >= tlen || txt[t] == 47u8 { return false }
+            var np: usize = 0usize
+            if !glob_match_class(pat, plen, p, txt[t], &np) { return false }
+            p = np
+            t += 1usize
+        } else {
+            if t >= tlen || pat[p] != txt[t] { return false }
+            p += 1usize
+            t += 1usize
+        }
+    }
+    return t == tlen
+}
+
+pub fn glob_match(pattern: str, text: str) -> bool {
+    return glob_match_impl(pattern as *raw u8, glob_str_len(pattern), 0usize, text as *raw u8, glob_str_len(text), 0usize)
+}
+
+pub fn glob_filter(pattern: str, paths: Vec<String>) -> Vec<String> {
+    var out: Vec<String> = Vec.new()
+    for i in 0usize..paths.len {
+        let s = paths.ptr[i].as_ptr() as str
+        if glob_match(pattern, s) {
+            out.push(String.from_str(s))
+        }
+    }
+    return out
+}

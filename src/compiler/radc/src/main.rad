@@ -775,6 +775,7 @@ fn main(argc: i32, argv: *raw *raw u8) -> i32 {
         test_mode: opts.test_mode,
         cur_is_test: false,
         cur_is_async: false,
+        cur_is_pub: false,
         extra_stmts: Vec.new(),
         tup_tmp_counter: 0i64,
         lambda_counter: 0i64,

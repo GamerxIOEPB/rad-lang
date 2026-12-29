@@ -1,0 +1,148 @@
+// ==============================================================================
+// rad-pki — Pure-Rad ASN.1 DER/PEM Codec & X.509 v3 Certificate Parser
+// Zero external C dynamic dependencies.
+// ==============================================================================
+
+pub const ASN1_BOOLEAN: u8          = 0x01u8
+pub const ASN1_INTEGER: u8          = 0x02u8
+pub const ASN1_BIT_STRING: u8       = 0x03u8
+pub const ASN1_OCTET_STRING: u8     = 0x04u8
+pub const ASN1_NULL: u8             = 0x05u8
+pub const ASN1_OID: u8              = 0x06u8
+pub const ASN1_UTF8_STRING: u8      = 0x0Cu8
+pub const ASN1_PRINTABLE_STRING: u8 = 0x13u8
+pub const ASN1_IA5_STRING: u8       = 0x16u8
+pub const ASN1_UTC_TIME: u8         = 0x17u8
+pub const ASN1_SEQUENCE: u8         = 0x30u8
+pub const ASN1_SET: u8              = 0x31u8
+
+pub struct DerNode {
+    pub tag: u8,
+    pub start: usize,
+    pub len: usize,
+    pub next_pos: usize,
+    pub valid: bool,
+}
+
+pub fn der_read_tlv(buf: Vec<u8>, pos: usize) -> DerNode {
+    if pos + 2usize > buf.len {
+        return DerNode { tag: 0u8, start: 0usize, len: 0usize, next_pos: pos, valid: false }
+    }
+    let tag = buf.ptr[pos]
+    let len_b = buf.ptr[pos + 1usize]
+    var cur = pos + 2usize
+    var dlen: usize = 0usize
+    if (len_b & 0x80u8) == 0u8 {
+        dlen = len_b as usize
+    } else {
+        let num_oct = (len_b & 0x7fu8) as usize
+        if num_oct == 0usize || num_oct > 4usize || cur + num_oct > buf.len {
+            return DerNode { tag: tag, start: 0usize, len: 0usize, next_pos: pos, valid: false }
+        }
+        for _i in 0usize..num_oct {
+            dlen = (dlen << 8usize) | (buf.ptr[cur] as usize)
+            cur += 1usize
+        }
+    }
+    if cur + dlen > buf.len {
+        return DerNode { tag: tag, start: cur, len: dlen, next_pos: cur, valid: false }
+    }
+    return DerNode { tag: tag, start: cur, len: dlen, next_pos: cur + dlen, valid: true }
+}
+
+pub fn der_encode_tlv(tag: u8, payload: Vec<u8>) -> Vec<u8> {
+    var out: Vec<u8> = Vec.new()
+    out.push(tag)
+    let plen = payload.len
+    if plen < 128usize {
+        out.push(plen as u8)
+    } else if plen < 256usize {
+        out.push(0x81u8)
+        out.push(plen as u8)
+    } else {
+        out.push(0x82u8)
+        out.push(((plen >> 8usize) & 255usize) as u8)
+        out.push((plen & 255usize) as u8)
+    }
+    for i in 0usize..plen { out.push(payload.ptr[i]) }
+    return out
+}
+
+pub fn der_decode_oid(buf: Vec<u8>, start: usize, len: usize) -> String {
+    if len == 0usize || start + len > buf.len { return String.new() }
+    var out = String.new()
+    let b0 = buf.ptr[start] as u64
+    let first = b0 / 40u64
+    let second = b0 % 40u64
+    out.push_str(f"{first}.{second}".as_ptr() as str)
+    var val: u64 = 0u64
+    var i: usize = 1usize
+    while i < len {
+        let b = buf.ptr[start + i]
+        val = (val << 7u64) | ((b & 0x7fu8) as u64)
+        if (b & 0x80u8) == 0u8 {
+            out.push_str(f".{val}".as_ptr() as str)
+            val = 0u64
+        }
+        i += 1usize
+    }
+    return out
+}
+
+pub struct X509CertInfo {
+    pub version: i64,
+    pub serial_hex: String,
+    pub common_name: String,
+    pub valid: bool,
+}
+
+fn pki_hex_byte(b: u8, var out: String) {
+    let hex = "0123456789abcdef" as *raw u8
+    out.push_byte(hex[((b >> 4u8) & 15u8) as usize])
+    out.push_byte(hex[(b & 15u8) as usize])
+}
+
+pub fn x509_parse_der(der: Vec<u8>) -> X509CertInfo {
+    let root = der_read_tlv(der, 0usize)
+    if !root.valid || root.tag != ASN1_SEQUENCE {
+        return X509CertInfo { version: 0i64, serial_hex: String.new(), common_name: String.new(), valid: false }
+    }
+    let tbs = der_read_tlv(der, root.start)
+    if !tbs.valid || tbs.tag != ASN1_SEQUENCE {
+        return X509CertInfo { version: 0i64, serial_hex: String.new(), common_name: String.new(), valid: false }
+    }
+    var cur = tbs.start
+    var ver: i64 = 1i64
+    if cur < tbs.next_pos && der.ptr[cur] == 0xA0u8 {
+        let vwrap = der_read_tlv(der, cur)
+        if vwrap.valid {
+            let vint = der_read_tlv(der, vwrap.start)
+            if vint.valid && vint.len >= 1usize {
+                ver = (der.ptr[vint.start] as i64) + 1i64
+            }
+            cur = vwrap.next_pos
+        }
+    }
+    var serial = String.new()
+    let snode = der_read_tlv(der, cur)
+    if snode.valid && snode.tag == ASN1_INTEGER {
+        for si in 0usize..snode.len {
+            pki_hex_byte(der.ptr[snode.start + si], serial)
+        }
+        cur = snode.next_pos
+    }
+    // Scan UTF8String / PrintableString / IA5String inside TBS for CN heuristic
+    var cn = String.new()
+    var scan = cur
+    while scan + 2usize < tbs.next_pos {
+        let n = der_read_tlv(der, scan)
+        if n.valid && (n.tag == ASN1_UTF8_STRING || n.tag == ASN1_PRINTABLE_STRING || n.tag == ASN1_IA5_STRING) && n.len > 0usize && n.len < 128usize {
+            var s = String.new()
+            for ci in 0usize..n.len { s.push_byte(der.ptr[n.start + ci]) }
+            s.push_byte(0u8)
+            cn = s
+        }
+        scan += 1usize
+    }
+    return X509CertInfo { version: ver, serial_hex: serial, common_name: cn, valid: true }
+}

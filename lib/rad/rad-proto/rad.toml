@@ -1,0 +1,9 @@
+[package]
+name = "rad-proto"
+version = "0.2.6"
+description = "Pure-Rad Protocol Buffers v3 binary wire codec and .proto schema inspector"
+license = "MIT"
+authors = ["Rad Authors"]
+
+[lib]
+path = "src/lib.rad"

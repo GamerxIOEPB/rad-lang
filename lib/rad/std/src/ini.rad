@@ -1,0 +1,167 @@
+// ==============================================================================
+// Rad Standard Library: INI Configuration Parser & Serializer (std::ini)
+// Pure-Rad sectioned .ini/.cfg reader/writer with typed getters.
+// ==============================================================================
+
+fn ini_str_len(s: str) -> usize {
+    let p = s as *raw u8
+    var i: usize = 0usize
+    while p[i] != 0u8 { i += 1usize }
+    return i
+}
+
+fn ini_str_eq(a: str, b: str) -> bool {
+    let pa = a as *raw u8
+    let pb = b as *raw u8
+    var i: usize = 0usize
+    while true {
+        if pa[i] != pb[i] { return false }
+        if pa[i] == 0u8 { return true }
+        i += 1usize
+    }
+    return false
+}
+
+fn ini_trim(s: str) -> String {
+    let p = s as *raw u8
+    let len = ini_str_len(s)
+    var st: usize = 0usize
+    while st < len && (p[st] == 32u8 || p[st] == 9u8 || p[st] == 13u8 || p[st] == 10u8) { st += 1usize }
+    if st >= len { return String.new() }
+    var en = len - 1usize
+    while en > st && (p[en] == 32u8 || p[en] == 9u8 || p[en] == 13u8 || p[en] == 10u8) { en -= 1usize }
+    var out = String.new()
+    var i = st
+    while i <= en { out.push_byte(p[i]); i += 1usize }
+    out.push_byte(0u8)
+    return out
+}
+
+pub struct IniEntry {
+    pub section: String,
+    pub key: String,
+    pub value: String,
+}
+
+pub struct IniDoc {
+    pub entries: Vec<IniEntry>,
+}
+
+impl IniDoc {
+    pub fn new() -> IniDoc {
+        return IniDoc { entries: Vec.new() }
+    }
+
+    pub fn parse(src: str) -> IniDoc {
+        var doc = IniDoc.new()
+        var cur_sec = String.new()
+        let p = src as *raw u8
+        let len = ini_str_len(src)
+        var pos: usize = 0usize
+        while pos < len {
+            var line = String.new()
+            while pos < len && p[pos] != 10u8 {
+                if p[pos] != 13u8 { line.push_byte(p[pos]) }
+                pos += 1usize
+            }
+            if pos < len && p[pos] == 10u8 { pos += 1usize }
+            line.push_byte(0u8)
+            let t = ini_trim(line.as_ptr() as str)
+            if t.len() == 0usize { continue }
+            let tp = t.as_ptr() as *raw u8
+            if tp[0] == 59u8 || tp[0] == 35u8 { continue } // ';' or '#'
+            if tp[0] == 91u8 { // '['
+                var sec = String.new()
+                var si: usize = 1usize
+                while si < t.len() && tp[si] != 93u8 {
+                    sec.push_byte(tp[si])
+                    si += 1usize
+                }
+                sec.push_byte(0u8)
+                cur_sec = ini_trim(sec.as_ptr() as str)
+                continue
+            }
+            var eq_pos: usize = 0usize
+            var has_eq = false
+            while eq_pos < t.len() {
+                if tp[eq_pos] == 61u8 { has_eq = true; break }
+                eq_pos += 1usize
+            }
+            if has_eq {
+                var k = String.new()
+                for ki in 0usize..eq_pos { k.push_byte(tp[ki]) }
+                k.push_byte(0u8)
+                var v = String.new()
+                for vi in (eq_pos + 1usize)..t.len() { v.push_byte(tp[vi]) }
+                v.push_byte(0u8)
+                doc.set(cur_sec.as_ptr() as str, ini_trim(k.as_ptr() as str).as_ptr() as str, ini_trim(v.as_ptr() as str).as_ptr() as str)
+            }
+        }
+        return doc
+    }
+
+    pub fn set(var self, section: str, key: str, value: str) {
+        for i in 0usize..self.entries.len {
+            if ini_str_eq(self.entries.ptr[i].section.as_ptr() as str, section) && ini_str_eq(self.entries.ptr[i].key.as_ptr() as str, key) {
+                self.entries.ptr[i].value = String.from_str(value)
+                return
+            }
+        }
+        self.entries.push(IniEntry {
+            section: String.from_str(section),
+            key: String.from_str(key),
+            value: String.from_str(value),
+        })
+    }
+
+    pub fn get(self, section: str, key: str) -> Option<String> {
+        for i in 0usize..self.entries.len {
+            if ini_str_eq(self.entries.ptr[i].section.as_ptr() as str, section) && ini_str_eq(self.entries.ptr[i].key.as_ptr() as str, key) {
+                return Option.Some(String.from_str(self.entries.ptr[i].value.as_ptr() as str))
+            }
+        }
+        return Option.None
+    }
+
+    pub fn get_bool(self, section: str, key: str, def_val: bool) -> bool {
+        match self.get(section, key) {
+            Option.Some(v) => {
+                let s = v.as_ptr() as str
+                if ini_str_eq(s, "true") || ini_str_eq(s, "1") || ini_str_eq(s, "yes") { return true }
+                if ini_str_eq(s, "false") || ini_str_eq(s, "0") || ini_str_eq(s, "no") { return false }
+                return def_val
+            },
+            Option.None => { return def_val },
+        }
+        return def_val
+    }
+
+    pub fn to_string(self) -> String {
+        var out = String.new()
+        var emitted_secs: Vec<String> = Vec.new()
+        for i in 0usize..self.entries.len {
+            let sec = self.entries.ptr[i].section.as_ptr() as str
+            var seen = false
+            for si in 0usize..emitted_secs.len {
+                if ini_str_eq(emitted_secs.ptr[si].as_ptr() as str, sec) { seen = true; break }
+            }
+            if seen { continue }
+            emitted_secs.push(String.from_str(sec))
+            if ini_str_len(sec) > 0usize {
+                out.push_str("[")
+                out.push_str(sec)
+                out.push_str("]\n")
+            }
+            for j in 0usize..self.entries.len {
+                if ini_str_eq(self.entries.ptr[j].section.as_ptr() as str, sec) {
+                    out.push_str(self.entries.ptr[j].key.as_ptr() as str)
+                    out.push_str(" = ")
+                    out.push_str(self.entries.ptr[j].value.as_ptr() as str)
+                    out.push_str("\n")
+                }
+            }
+            out.push_str("\n")
+        }
+        return out
+    }
+}

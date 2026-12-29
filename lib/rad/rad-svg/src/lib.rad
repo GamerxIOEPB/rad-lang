@@ -1,0 +1,151 @@
+// ==============================================================================
+// rad-svg — Pure-Rad SVG 1.1 Parser, Software RGBA Rasterizer & Serializer
+// Zero external C dynamic dependencies.
+// ==============================================================================
+
+pub struct SvgColor {
+    pub r: u8,
+    pub g: u8,
+    pub b: u8,
+    pub a: u8,
+}
+
+impl SvgColor {
+    pub fn rgba(r: u8, g: u8, b: u8, a: u8) -> SvgColor {
+        return SvgColor { r: r, g: g, b: b, a: a }
+    }
+}
+
+pub struct SvgCanvas {
+    pub width: usize,
+    pub height: usize,
+    pub pixels: Vec<u8>,
+}
+
+impl SvgCanvas {
+    pub fn new(w: usize, h: usize, bg: SvgColor) -> SvgCanvas {
+        var px: Vec<u8> = Vec.new()
+        let total = w * h
+        for _i in 0usize..total {
+            px.push(bg.r); px.push(bg.g); px.push(bg.b); px.push(bg.a)
+        }
+        return SvgCanvas { width: w, height: h, pixels: px }
+    }
+
+    pub fn set_pixel(var self, x: i64, y: i64, c: SvgColor) {
+        if x < 0i64 || y < 0i64 { return }
+        let ux = x as usize
+        let uy = y as usize
+        if ux >= self.width || uy >= self.height { return }
+        let idx = (uy * self.width + ux) * 4usize
+        self.pixels.ptr[idx] = c.r
+        self.pixels.ptr[idx + 1usize] = c.g
+        self.pixels.ptr[idx + 2usize] = c.b
+        self.pixels.ptr[idx + 3usize] = c.a
+    }
+
+    pub fn fill_rect(var self, x: i64, y: i64, w: i64, h: i64, c: SvgColor) {
+        var yy = y
+        while yy < y + h {
+            var xx = x
+            while xx < x + w {
+                self.set_pixel(xx, yy, c)
+                xx += 1i64
+            }
+            yy += 1i64
+        }
+    }
+
+    pub fn fill_circle(var self, cx: i64, cy: i64, r: i64, c: SvgColor) {
+        var yy = cy - r
+        while yy <= cy + r {
+            var xx = cx - r
+            while xx <= cx + r {
+                let dx = xx - cx
+                let dy = yy - cy
+                if dx * dx + dy * dy <= r * r {
+                    self.set_pixel(xx, yy, c)
+                }
+                xx += 1i64
+            }
+            yy += 1i64
+        }
+    }
+
+    pub fn draw_line(var self, x0: i64, y0: i64, x1: i64, y1: i64, c: SvgColor) {
+        var ax = x0
+        var ay = y0
+        var dx = x1 - x0; if dx < 0i64 { dx = -dx }
+        var dy = y1 - y0; if dy < 0i64 { dy = -dy }
+        let sx = if x0 < x1 { 1i64 } else { -1i64 }
+        let sy = if y0 < y1 { 1i64 } else { -1i64 }
+        var err = dx - dy
+        while true {
+            self.set_pixel(ax, ay, c)
+            if ax == x1 && ay == y1 { break }
+            let e2 = err * 2i64
+            if e2 > -dy { err -= dy; ax += sx }
+            if e2 < dx { err += dx; ay += sy }
+        }
+    }
+}
+
+pub struct SvgShape {
+    pub kind: i32, // 1=rect, 2=circle, 3=line
+    pub x: i64,
+    pub y: i64,
+    pub w: i64,
+    pub h: i64,
+    pub color: SvgColor,
+}
+
+pub struct SvgDoc {
+    pub width: usize,
+    pub height: usize,
+    pub shapes: Vec<SvgShape>,
+}
+
+impl SvgDoc {
+    pub fn new(w: usize, h: usize) -> SvgDoc {
+        return SvgDoc { width: w, height: h, shapes: Vec.new() }
+    }
+
+    pub fn add_rect(var self, x: i64, y: i64, w: i64, h: i64, c: SvgColor) {
+        self.shapes.push(SvgShape { kind: 1, x: x, y: y, w: w, h: h, color: c })
+    }
+
+    pub fn add_circle(var self, cx: i64, cy: i64, r: i64, c: SvgColor) {
+        self.shapes.push(SvgShape { kind: 2, x: cx, y: cy, w: r, h: 0i64, color: c })
+    }
+
+    pub fn add_line(var self, x0: i64, y0: i64, x1: i64, y1: i64, c: SvgColor) {
+        self.shapes.push(SvgShape { kind: 3, x: x0, y: y0, w: x1, h: y1, color: c })
+    }
+
+    pub fn rasterize(self, bg: SvgColor) -> SvgCanvas {
+        var canvas = SvgCanvas.new(self.width, self.height, bg)
+        for i in 0usize..self.shapes.len {
+            let s = self.shapes.ptr[i]
+            if s.kind == 1 { canvas.fill_rect(s.x, s.y, s.w, s.h, s.color) }
+            else if s.kind == 2 { canvas.fill_circle(s.x, s.y, s.w, s.color) }
+            else if s.kind == 3 { canvas.draw_line(s.x, s.y, s.w, s.h, s.color) }
+        }
+        return canvas
+    }
+
+    pub fn to_xml(self) -> String {
+        var out = String.from_str(f"<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{self.width}\" height=\"{self.height}\">\n".as_ptr() as str)
+        for i in 0usize..self.shapes.len {
+            let s = self.shapes.ptr[i]
+            if s.kind == 1 {
+                out.push_str(f"  <rect x=\"{s.x}\" y=\"{s.y}\" width=\"{s.w}\" height=\"{s.h}\" fill=\"rgb({s.color.r},{s.color.g},{s.color.b})\"/>\n".as_ptr() as str)
+            } else if s.kind == 2 {
+                out.push_str(f"  <circle cx=\"{s.x}\" cy=\"{s.y}\" r=\"{s.w}\" fill=\"rgb({s.color.r},{s.color.g},{s.color.b})\"/>\n".as_ptr() as str)
+            } else if s.kind == 3 {
+                out.push_str(f"  <line x1=\"{s.x}\" y1=\"{s.y}\" x2=\"{s.w}\" y2=\"{s.h}\" stroke=\"rgb({s.color.r},{s.color.g},{s.color.b})\"/>\n".as_ptr() as str)
+            }
+        }
+        out.push_str("</svg>\n")
+        return out
+    }
+}

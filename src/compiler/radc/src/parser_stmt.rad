@@ -1027,7 +1027,7 @@ impl Parser {
                     })
                     res_id = self.add_stmt(Stmt {
                         kind: STMT_ASSIGN,
-                        name: ep[lhs].str_val,
+                        name: self.exprs.ptr[lhs].str_val,
                         type_name: String.new(),
                         expr_id: combined_rhs,
                         index_expr: 0usize,
@@ -1068,13 +1068,14 @@ impl Parser {
                         expr_line: lhs_l,
                         expr_col: lhs_c,
                     })
+                    let lhs_arr = self.exprs.ptr[lhs].left
                     let safe_lhs_read = self.add_expr(Expr {
                         kind: EXPR_INDEX,
                         op: 0,
                         int_val: 0i64,
                         str_val: String.new(),
                         target_type: String.new(),
-                        left: ep[lhs].left,
+                        left: lhs_arr,
                         right: idx_ref,
                         args: Vec.new(),
                         field_name: String.new(),
@@ -1095,10 +1096,10 @@ impl Parser {
                         expr_col: lhs_c,
                     })
                     var arr_sub = Vec.new()
-                    arr_sub.push(ep[lhs].left)
+                    arr_sub.push(lhs_arr)
                     var arr_name = String.new()
-                    if ep[ep[lhs].left].kind == EXPR_IDENT {
-                        arr_name = ep[ep[lhs].left].str_val
+                    if self.exprs.ptr[lhs_arr].kind == EXPR_IDENT {
+                        arr_name = self.exprs.ptr[lhs_arr].str_val
                     }
                     res_id = self.add_stmt(Stmt {
                         kind: STMT_ASSIGN_INDEX,
@@ -1155,7 +1156,7 @@ impl Parser {
                         left: recv_expr,
                         right: 0usize,
                         args: Vec.new(),
-                        field_name: ep[lhs].field_name,
+                        field_name: self.exprs.ptr[lhs].field_name,
                         expr_line: lhs_l,
                         expr_col: lhs_c,
                     })
@@ -1174,7 +1175,7 @@ impl Parser {
                     })
                     res_id = self.add_stmt(Stmt {
                         kind: STMT_ASSIGN_FIELD,
-                        name: ep[lhs].field_name,
+                        name: self.exprs.ptr[lhs].field_name,
                         type_name: String.new(),
                         expr_id: combined_rhs,
                         index_expr: recv_expr,
@@ -1215,7 +1216,7 @@ impl Parser {
                     }
                     res_id = self.add_stmt(Stmt {
                         kind: STMT_ASSIGN,
-                        name: ep[lhs].str_val,
+                        name: self.exprs.ptr[lhs].str_val,
                         type_name: String.new(),
                         expr_id: rhs,
                         index_expr: 0usize,
@@ -1277,10 +1278,10 @@ impl Parser {
                     self.extra_stmts.push(tmp_let)
                     var ai = 0usize
                     var last_assign = 0usize
-                    while ai < ep[lhs].args.len {
-                        let targ = ep[lhs].args.ptr[ai]
-                        if ep[targ].kind == EXPR_IDENT {
-                            let vname = ep[targ].str_val.as_ptr() as str
+                    while ai < self.exprs.ptr[lhs].args.len {
+                        let targ = self.exprs.ptr[lhs].args.ptr[ai]
+                        if self.exprs.ptr[targ].kind == EXPR_IDENT {
+                            let vname = self.exprs.ptr[targ].str_val.as_ptr() as str
                             if !str_eq(vname, "_") {
                                 var si = self.stmts.len
                                 while si > 0usize {
@@ -1326,7 +1327,7 @@ impl Parser {
                                 })
                                 let assign_st = self.add_stmt(Stmt {
                                     kind: STMT_ASSIGN,
-                                    name: ep[targ].str_val,
+                                    name: self.exprs.ptr[targ].str_val,
                                     type_name: String.new(),
                                     expr_id: access_e,
                                     index_expr: 0usize,
@@ -1336,7 +1337,7 @@ impl Parser {
                                     stmt_line: lhs_l,
                                     stmt_col: lhs_c,
                                 })
-                                if ai + 1usize < ep[lhs].args.len {
+                                if ai + 1usize < self.exprs.ptr[lhs].args.len {
                                     self.extra_stmts.push(assign_st)
                                 } else {
                                     last_assign = assign_st

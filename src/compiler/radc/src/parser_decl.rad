@@ -123,20 +123,74 @@ impl Parser {
         return self.extract_module_stem(fpath)
     }
 
-    fn parse_function(var self, prefix: str) {
-        self.moved_vars = Vec.new()
-        let fn_l = self.cur_tok_line()
-        self.advance() // skip 'fn'
-        let raw_fn_name = String.from_str(self.peek_text())
-        self.match_ident_or_kw()
-        if self.peek_kind() == TOK_LT {
-            while self.peek_kind() != TOK_GT && self.peek_kind() != TOK_EOF {
+    fn parse_generic_params(var self, var out_names: Vec<String>, var out_bounds: Vec<String>) {
+        if self.peek_kind() != TOK_LT { return }
+        self.advance() // '<'
+        var depth = 1i64
+        while depth > 0i64 && self.peek_kind() != TOK_EOF {
+            let start_p = self.pos
+            if self.peek_kind() == TOK_GT {
+                depth = depth - 1i64
+                self.advance()
+                if depth <= 0i64 { break }
+                continue
+            }
+            if str_eq(self.peek_text(), ">>") {
+                depth = depth - 2i64
+                self.advance()
+                if depth <= 0i64 { break }
+                continue
+            }
+            if depth == 1i64 {
+                let pname = String.from_str(self.peek_text())
+                if !self.match_ident_or_kw() {
+                    self.advance()
+                    continue
+                }
+                var bounds = String.new()
+                if self.match_tok(TOK_COLON) {
+                    while self.peek_kind() != TOK_EOF {
+                        if depth == 1i64 && (self.peek_kind() == TOK_COMMA || self.peek_kind() == TOK_GT || str_eq(self.peek_text(), ">>")) {
+                            break
+                        }
+                        if self.peek_kind() == TOK_LT { depth = depth + 1i64 }
+                        else if self.peek_kind() == TOK_GT { depth = depth - 1i64 }
+                        else if str_eq(self.peek_text(), ">>") { depth = depth - 2i64 }
+                        if str_eq(self.peek_text(), "+") {
+                            if bounds.len() > 0usize { bounds.push_str("+") }
+                        } else {
+                            bounds.push_str(self.peek_text())
+                        }
+                        self.advance()
+                    }
+                }
+                out_names.push(pname)
+                out_bounds.push(bounds)
+                if self.peek_kind() == TOK_COMMA {
+                    self.advance()
+                    continue
+                }
+            } else {
+                if self.peek_kind() == TOK_LT { depth = depth + 1i64 }
                 self.advance()
             }
-            if self.peek_kind() == TOK_GT {
+            if self.pos == start_p {
                 self.advance()
             }
         }
+    }
+
+    fn parse_function(var self, prefix: str) {
+        self.moved_vars = Vec.new()
+        let fn_l = self.cur_tok_line()
+        let fn_is_pub = self.cur_is_pub
+        self.cur_is_pub = false
+        self.advance() // skip 'fn'
+        let raw_fn_name = String.from_str(self.peek_text())
+        self.match_ident_or_kw()
+        var type_params = Vec.new()
+        var type_bounds = Vec.new()
+        self.parse_generic_params(type_params, type_bounds)
         self.match_tok(TOK_LPAREN)
 
         var param_names = Vec.new()
@@ -343,6 +397,9 @@ impl Parser {
             source_id: self.current_source_id,
             default_exprs: default_exprs,
             fn_line: fn_l,
+            type_params: type_params,
+            type_bounds: type_bounds,
+            is_pub: fn_is_pub,
         })
     }
 
@@ -397,21 +454,21 @@ impl Parser {
             source_id: self.current_source_id,
             default_exprs: Vec.new(),
             fn_line: 1i64,
+            type_params: Vec.new(),
+            type_bounds: Vec.new(),
+            is_pub: true,
         })
     }
 
     fn parse_struct(var self) {
+        let st_is_pub = self.cur_is_pub
+        self.cur_is_pub = false
         self.advance() // skip 'struct' or 'actor'
         let s_name = String.from_str(self.peek_text())
-        self.match_tok(TOK_IDENT)
-        if self.peek_kind() == TOK_LT {
-            while self.peek_kind() != TOK_GT && self.peek_kind() != TOK_EOF {
-                self.advance()
-            }
-            if self.peek_kind() == TOK_GT {
-                self.advance()
-            }
-        }
+        self.match_ident_or_kw()
+        var s_type_params = Vec.new()
+        var s_type_bounds = Vec.new()
+        self.parse_generic_params(s_type_params, s_type_bounds)
         self.expect_tok(TOK_LBRACE, "{")
 
         var f_names = Vec.new()
@@ -422,7 +479,10 @@ impl Parser {
                 break
             }
             if self.peek_kind() == TOK_PUB {
+                self.cur_is_pub = true
                 self.advance()
+            } else {
+                self.cur_is_pub = false
             }
             if self.peek_kind() == TOK_RBRACE || self.peek_kind() == TOK_EOF {
                 break
@@ -481,6 +541,9 @@ impl Parser {
             struct_name: s_name,
             field_names: f_names,
             field_types: f_types,
+            type_params: s_type_params,
+            type_bounds: s_type_bounds,
+            is_pub: st_is_pub,
         })
         let do_dbg = self.pending_derive_debug
         let do_cln = self.pending_derive_clone
@@ -590,6 +653,9 @@ impl Parser {
                 source_id: self.current_source_id,
                 default_exprs: Vec.new(),
                 fn_line: d_line,
+                type_params: Vec.new(),
+                type_bounds: Vec.new(),
+                is_pub: true,
             })
         }
 
@@ -735,6 +801,9 @@ impl Parser {
                 source_id: self.current_source_id,
                 default_exprs: Vec.new(),
                 fn_line: d_line,
+                type_params: Vec.new(),
+                type_bounds: Vec.new(),
+                is_pub: true,
             })
         }
 
@@ -985,6 +1054,9 @@ impl Parser {
                 source_id: self.current_source_id,
                 default_exprs: Vec.new(),
                 fn_line: d_line,
+                type_params: Vec.new(),
+                type_bounds: Vec.new(),
+                is_pub: true,
             })
         }
     }
@@ -1083,7 +1155,11 @@ impl Parser {
                 }
             }
             self.cur_is_test = is_test
+            self.cur_is_pub = false
             while self.peek_kind() == TOK_PUB || str_eq(self.peek_text(), "extern") || self.peek_kind() == TOK_STR || self.peek_kind() == TOK_ASYNC || str_eq(self.peek_text(), "async") {
+                if self.peek_kind() == TOK_PUB {
+                    self.cur_is_pub = true
+                }
                 if self.peek_kind() == TOK_ASYNC || str_eq(self.peek_text(), "async") {
                     self.cur_is_async = true
                 }
@@ -1302,6 +1378,9 @@ impl Parser {
                                             source_id: src_fn.source_id,
                                             default_exprs: src_fn.default_exprs,
                                             fn_line: src_fn.fn_line,
+                                            type_params: src_fn.type_params,
+                                            type_bounds: src_fn.type_bounds,
+                                            is_pub: src_fn.is_pub,
                                         })
                                     } else {
                                         var err = String.new()
@@ -1504,8 +1583,11 @@ impl Parser {
                             self.match_tok(TOK_RBRACKET)
                         }
                     }
-                    while self.peek_kind() == TOK_PUB {
+                    if self.peek_kind() == TOK_PUB {
+                        self.cur_is_pub = true
                         self.advance()
+                    } else {
+                        self.cur_is_pub = false
                     }
                     self.cur_is_test = inner_is_test
                     if self.peek_kind() == TOK_FN {

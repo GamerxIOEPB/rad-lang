@@ -1,0 +1,9 @@
+[package]
+name = "rad-physics"
+version = "0.2.6"
+description = "Pure-Rad 2D rigid-body physics engine with impulse solver and spatial hash broad-phase"
+license = "MIT"
+authors = ["Rad Authors"]
+
+[lib]
+path = "src/lib.rad"

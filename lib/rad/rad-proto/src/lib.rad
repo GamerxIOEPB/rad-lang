@@ -1,0 +1,147 @@
+// ==============================================================================
+// rad-proto — Pure-Rad Protocol Buffers v3 Binary Wire Codec
+// Varint, ZigZag, length-delimited fields, fixed64, and dynamic message reader.
+// Zero external C dynamic dependencies.
+// ==============================================================================
+
+fn proto_str_len(s: str) -> usize {
+    let p = s as *raw u8
+    var i: usize = 0usize
+    while p[i] != 0u8 { i += 1usize }
+    return i
+}
+
+pub const WIRE_VARINT: u64 = 0u64
+pub const WIRE_I64: u64    = 1u64
+pub const WIRE_LEN: u64    = 2u64
+pub const WIRE_I32: u64    = 5u64
+
+pub fn zigzag_encode(v: i64) -> u64 {
+    return ((v << 1i64) ^ (v >> 63i64)) as u64
+}
+
+pub fn zigzag_decode(v: u64) -> i64 {
+    return ((v >> 1u64) as i64) ^ (-((v & 1u64) as i64))
+}
+
+pub struct ProtoWriter {
+    pub buf: Vec<u8>,
+}
+
+impl ProtoWriter {
+    pub fn new() -> ProtoWriter {
+        return ProtoWriter { buf: Vec.new() }
+    }
+
+    pub fn write_varint(var self, v: u64) {
+        var val = v
+        while val >= 0x80u64 {
+            self.buf.push(((val & 0x7fu64) | 0x80u64) as u8)
+            val = val >> 7u64
+        }
+        self.buf.push((val & 0x7fu64) as u8)
+    }
+
+    pub fn write_tag(var self, field_num: u64, wire_type: u64) {
+        self.write_varint((field_num << 3u64) | (wire_type & 7u64))
+    }
+
+    pub fn write_int64(var self, field_num: u64, v: i64) {
+        self.write_tag(field_num, WIRE_VARINT)
+        self.write_varint(v as u64)
+    }
+
+    pub fn write_sint64(var self, field_num: u64, v: i64) {
+        self.write_tag(field_num, WIRE_VARINT)
+        self.write_varint(zigzag_encode(v))
+    }
+
+    pub fn write_string(var self, field_num: u64, s: str) {
+        self.write_tag(field_num, WIRE_LEN)
+        let slen = proto_str_len(s)
+        self.write_varint(slen as u64)
+        let p = s as *raw u8
+        for i in 0usize..slen { self.buf.push(p[i]) }
+    }
+
+    pub fn write_bytes(var self, field_num: u64, b: Vec<u8>) {
+        self.write_tag(field_num, WIRE_LEN)
+        self.write_varint(b.len as u64)
+        for i in 0usize..b.len { self.buf.push(b.ptr[i]) }
+    }
+}
+
+pub struct ProtoField {
+    pub field_num: u64,
+    pub wire_type: u64,
+    pub varint_val: u64,
+    pub bytes_val: Vec<u8>,
+}
+
+pub struct ProtoReader {
+    pub buf: Vec<u8>,
+    pub pos: usize,
+}
+
+impl ProtoReader {
+    pub fn from_bytes(b: Vec<u8>) -> ProtoReader {
+        return ProtoReader { buf: b, pos: 0usize }
+    }
+
+    pub fn read_varint(var self) -> u64 {
+        var res: u64 = 0u64
+        var shift: u64 = 0u64
+        while self.pos < self.buf.len {
+            let b = self.buf.ptr[self.pos]
+            self.pos += 1usize
+            res |= ((b & 0x7fu8) as u64) << shift
+            if (b & 0x80u8) == 0u8 { break }
+            shift += 7u64
+        }
+        return res
+    }
+
+    pub fn read_all_fields(var self) -> Vec<ProtoField> {
+        var out: Vec<ProtoField> = Vec.new()
+        while self.pos < self.buf.len {
+            let tag = self.read_varint()
+            let fnum = tag >> 3u64
+            let wtype = tag & 7u64
+            if wtype == WIRE_VARINT {
+                let v = self.read_varint()
+                out.push(ProtoField { field_num: fnum, wire_type: wtype, varint_val: v, bytes_val: Vec.new() })
+            } else if wtype == WIRE_I64 {
+                var v: u64 = 0u64
+                for bi in 0usize..8usize {
+                    if self.pos < self.buf.len {
+                        v |= ((self.buf.ptr[self.pos] as u64) << ((bi * 8usize) as u64))
+                        self.pos += 1usize
+                    }
+                }
+                out.push(ProtoField { field_num: fnum, wire_type: wtype, varint_val: v, bytes_val: Vec.new() })
+            } else if wtype == WIRE_LEN {
+                let dlen = self.read_varint() as usize
+                var bv: Vec<u8> = Vec.new()
+                for _i in 0usize..dlen {
+                    if self.pos < self.buf.len {
+                        bv.push(self.buf.ptr[self.pos])
+                        self.pos += 1usize
+                    }
+                }
+                out.push(ProtoField { field_num: fnum, wire_type: wtype, varint_val: 0u64, bytes_val: bv })
+            } else if wtype == WIRE_I32 {
+                var v: u64 = 0u64
+                for bi in 0usize..4usize {
+                    if self.pos < self.buf.len {
+                        v |= ((self.buf.ptr[self.pos] as u64) << ((bi * 8usize) as u64))
+                        self.pos += 1usize
+                    }
+                }
+                out.push(ProtoField { field_num: fnum, wire_type: wtype, varint_val: v, bytes_val: Vec.new() })
+            } else {
+                break
+            }
+        }
+        return out
+    }
+}

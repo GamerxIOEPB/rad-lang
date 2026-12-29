@@ -1,0 +1,9 @@
+[package]
+name = "rad-eval"
+version = "0.2.6"
+description = "Pure-Rad sandboxed expression and rule-engine bytecode VM with gas metering"
+license = "MIT"
+authors = ["Rad Authors"]
+
+[lib]
+path = "src/lib.rad"

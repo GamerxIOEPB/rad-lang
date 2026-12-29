@@ -1,0 +1,151 @@
+// ==============================================================================
+// rad-table — Pure-Rad Typed Columnar DataFrame & Aggregation Engine
+// Zero external C dynamic dependencies.
+// ==============================================================================
+
+pub const COL_I64: i32 = 1
+pub const COL_F64: i32 = 2
+pub const COL_STR: i32 = 3
+
+fn tbl_str_eq(a: str, b: str) -> bool {
+    let pa = a as *raw u8
+    let pb = b as *raw u8
+    var i: usize = 0usize
+    while true {
+        if pa[i] != pb[i] { return false }
+        if pa[i] == 0u8 { return true }
+        i += 1usize
+    }
+    return false
+}
+
+pub struct TableColumn {
+    pub name: String,
+    pub kind: i32,
+    pub i64_vals: Vec<i64>,
+    pub f64_vals: Vec<f64>,
+    pub str_vals: Vec<String>,
+}
+
+impl TableColumn {
+    pub fn new_i64(name: str) -> TableColumn {
+        return TableColumn { name: String.from_str(name), kind: COL_I64, i64_vals: Vec.new(), f64_vals: Vec.new(), str_vals: Vec.new() }
+    }
+
+    pub fn new_f64(name: str) -> TableColumn {
+        return TableColumn { name: String.from_str(name), kind: COL_F64, i64_vals: Vec.new(), f64_vals: Vec.new(), str_vals: Vec.new() }
+    }
+
+    pub fn new_str(name: str) -> TableColumn {
+        return TableColumn { name: String.from_str(name), kind: COL_STR, i64_vals: Vec.new(), f64_vals: Vec.new(), str_vals: Vec.new() }
+    }
+
+    pub fn len(self) -> usize {
+        if self.kind == COL_I64 { return self.i64_vals.len }
+        if self.kind == COL_F64 { return self.f64_vals.len }
+        return self.str_vals.len
+    }
+}
+
+pub struct DataTable {
+    pub cols: Vec<TableColumn>,
+}
+
+impl DataTable {
+    pub fn new() -> DataTable {
+        return DataTable { cols: Vec.new() }
+    }
+
+    pub fn add_column(var self, col: TableColumn) {
+        self.cols.push(col)
+    }
+
+    pub fn find_col(self, name: str) -> Option<usize> {
+        for i in 0usize..self.cols.len {
+            if tbl_str_eq(self.cols.ptr[i].name.as_ptr() as str, name) {
+                return Option.Some(i)
+            }
+        }
+        return Option.None
+    }
+
+    pub fn row_count(self) -> usize {
+        if self.cols.len == 0usize { return 0usize }
+        return self.cols.ptr[0usize].len()
+    }
+
+    pub fn sum_i64(self, col_name: str) -> i64 {
+        match self.find_col(col_name) {
+            Option.Some(ci) => {
+                var acc: i64 = 0i64
+                let col = self.cols.ptr[ci]
+                for i in 0usize..col.i64_vals.len { acc += col.i64_vals.ptr[i] }
+                return acc
+            },
+            Option.None => { return 0i64 },
+        }
+        return 0i64
+    }
+
+    pub fn mean_f64(self, col_name: str) -> f64 {
+        match self.find_col(col_name) {
+            Option.Some(ci) => {
+                let col = self.cols.ptr[ci]
+                if col.f64_vals.len == 0usize { return 0.0 }
+                var acc: f64 = 0.0
+                for i in 0usize..col.f64_vals.len { acc += col.f64_vals.ptr[i] }
+                return acc / (col.f64_vals.len as f64)
+            },
+            Option.None => { return 0.0 },
+        }
+        return 0.0
+    }
+
+    pub fn filter_str_eq(self, col_name: str, target: str) -> DataTable {
+        var res = DataTable.new()
+        for ci in 0usize..self.cols.len {
+            let c = self.cols.ptr[ci]
+            if c.kind == COL_I64 { res.add_column(TableColumn.new_i64(c.name.as_ptr() as str)) }
+            else if c.kind == COL_F64 { res.add_column(TableColumn.new_f64(c.name.as_ptr() as str)) }
+            else { res.add_column(TableColumn.new_str(c.name.as_ptr() as str)) }
+        }
+        match self.find_col(col_name) {
+            Option.Some(key_ci) => {
+                let nrows = self.row_count()
+                for ri in 0usize..nrows {
+                    if tbl_str_eq(self.cols.ptr[key_ci].str_vals.ptr[ri].as_ptr() as str, target) {
+                        for ci in 0usize..self.cols.len {
+                            let c = self.cols.ptr[ci]
+                            if c.kind == COL_I64 { res.cols.ptr[ci].i64_vals.push(c.i64_vals.ptr[ri]) }
+                            else if c.kind == COL_F64 { res.cols.ptr[ci].f64_vals.push(c.f64_vals.ptr[ri]) }
+                            else { res.cols.ptr[ci].str_vals.push(String.from_str(c.str_vals.ptr[ri].as_ptr() as str)) }
+                        }
+                    }
+                }
+            },
+            Option.None => {},
+        }
+        return res
+    }
+
+    pub fn to_csv(self) -> String {
+        var out = String.new()
+        for ci in 0usize..self.cols.len {
+            if ci > 0usize { out.push_str(",") }
+            out.push_str(self.cols.ptr[ci].name.as_ptr() as str)
+        }
+        out.push_str("\n")
+        let nrows = self.row_count()
+        for ri in 0usize..nrows {
+            for ci in 0usize..self.cols.len {
+                if ci > 0usize { out.push_str(",") }
+                let c = self.cols.ptr[ci]
+                if c.kind == COL_I64 { out.push_str(f"{c.i64_vals.ptr[ri]}".as_ptr() as str) }
+                else if c.kind == COL_F64 { out.push_str(f"{c.f64_vals.ptr[ri]}".as_ptr() as str) }
+                else { out.push_str(c.str_vals.ptr[ri].as_ptr() as str) }
+            }
+            out.push_str("\n")
+        }
+        return out
+    }
+}

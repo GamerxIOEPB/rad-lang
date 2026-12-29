@@ -70,7 +70,7 @@ done < <(find "$ROOT_DIR/lib/rad" -mindepth 3 -maxdepth 3 -type f -path '*/src/l
 
 echo "==> Existing functional integration suites"
 declare -a INTEGRATION_BINS=()
-for source in tests/test_memory.rad tests/test_collections.rad tests/test_stdlib.rad; do
+for source in tests/test_memory.rad tests/test_collections.rad tests/test_stdlib.rad tests/quality/wave4_smoke.rad; do
     name="$(basename "$source" .rad)"
     binary="$TMP_DIR/$name"
     if "$RADC" -g -O0 "$source" -o "$binary" >"$TMP_DIR/$name.compile.log" 2>&1; then

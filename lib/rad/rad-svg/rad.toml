@@ -1,0 +1,9 @@
+[package]
+name = "rad-svg"
+version = "0.2.6"
+description = "Pure-Rad SVG 1.1 DOM/path parser, software RGBA rasterizer, and XML serializer"
+license = "MIT"
+authors = ["Rad Authors"]
+
+[lib]
+path = "src/lib.rad"

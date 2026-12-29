@@ -68,6 +68,42 @@ impl Codegen {
 
     fn emit_stmt_if(var self, stmt_id: usize) {
         let sp = self.parser.stmts.ptr
+        let ce = self.parser.eval_const_expr(sp[stmt_id].expr_id)
+        if ce.ok {
+            let prev_defers_ce = self.active_defers.len
+            let prev_drops_ce = self.active_drops_var.len
+            let prev_scope_ce = self.scope_var_names.len
+            var arm = sp[stmt_id].else_stmts
+            if ce.val != 0i64 {
+                arm = sp[stmt_id].then_stmts
+            }
+            var i_ce = 0usize
+            var arm_term = false
+            while i_ce < arm.len {
+                let sid = arm.ptr[i_ce]
+                if !arm_term {
+                    self.emit_stmt(sid)
+                    if self.stmt_terminates(sid) {
+                        arm_term = true
+                    }
+                }
+                i_ce = i_ce + 1usize
+            }
+            while self.scope_var_names.len > prev_scope_ce {
+                let _psn = self.scope_var_names.pop()
+                let _pst = self.scope_var_types.pop()
+                let _psi = self.scope_var_ir_names.pop()
+            }
+            if !arm_term {
+                self.emit_defers_from(prev_defers_ce)
+                self.emit_drops_from(prev_drops_ce, "")
+            }
+            self.pop_drops_to(prev_drops_ce)
+            while self.active_defers.len > prev_defers_ce {
+                let _pop_d = self.active_defers.pop()
+            }
+            return
+        }
         let cond_reg = self.emit_expr(sp[stmt_id].expr_id)
         let bool_reg = self.alloc_ssa()
         self.ir.push_str("  %")
@@ -168,6 +204,10 @@ impl Codegen {
 
     fn emit_stmt_while(var self, stmt_id: usize) {
         let sp = self.parser.stmts.ptr
+        let ce_w = self.parser.eval_const_expr(sp[stmt_id].expr_id)
+        if ce_w.ok && ce_w.val == 0i64 {
+            return
+        }
         let lbl_cond = self.alloc_label()
         let lbl_body = self.alloc_label()
         let lbl_end = self.alloc_label()
@@ -391,6 +431,164 @@ impl Codegen {
             self.ir.push_str(int_to_str(coll_reg).as_ptr() as str)
             self.ir.push_str(" to ptr\n")
             coll_reg = cvt
+        }
+
+        // Duck-typed custom iterator protocol: StructName__next(self) -> Option<T>
+        let raw_coll_st = self.get_expr_struct_name(coll_expr)
+        let coll_st = self.clean_type_name(raw_coll_st)
+        if str_len(coll_st) > 0usize && !str_eq(coll_st, "Vec") && !str_eq(coll_st, "String") {
+            var next_fn_name = String.from_str(coll_st)
+            next_fn_name.push_str("__next")
+            next_fn_name.push_byte(0u8)
+            var has_next_method = false
+            var next_ret_ty = ""
+            var fi_it = 0usize
+            while fi_it < self.parser.functions.len {
+                if str_eq(self.parser.functions.ptr[fi_it].fn_name.as_ptr() as str, next_fn_name.as_ptr() as str) {
+                    has_next_method = true
+                    next_ret_ty = self.parser.functions.ptr[fi_it].ret_type.as_ptr() as str
+                    break
+                }
+                fi_it = fi_it + 1usize
+            }
+            if has_next_method && str_starts_with(next_ret_ty, "Option") {
+                let lbl_check_it = self.alloc_label()
+                let lbl_body_it = self.alloc_label()
+                let lbl_end_it = self.alloc_label()
+                self.loop_cond_labels.push(lbl_check_it)
+                self.loop_end_labels.push(lbl_end_it)
+                self.loop_label_names.push(self.parser.find_loop_label(stmt_id))
+
+                self.ir.push_str("  br label %for.check.")
+                self.ir.push_str(int_to_str(lbl_check_it).as_ptr() as str)
+                self.ir.push_str("\nfor.check.")
+                self.ir.push_str(int_to_str(lbl_check_it).as_ptr() as str)
+                self.ir.push_str(":\n")
+
+                let opt_r = self.alloc_ssa()
+                self.ir.push_str("  %")
+                self.ir.push_str(int_to_str(opt_r).as_ptr() as str)
+                self.ir.push_str(" = call ptr @")
+                self.ir.push_str(next_fn_name.as_ptr() as str)
+                self.ir.push_str("(ptr %")
+                self.ir.push_str(int_to_str(coll_reg).as_ptr() as str)
+                self.ir.push_str(")\n")
+
+                let is_some_r = self.alloc_ssa()
+                self.ir.push_str("  %")
+                self.ir.push_str(int_to_str(is_some_r).as_ptr() as str)
+                self.ir.push_str(" = call i64 @__rad_is_some(ptr %")
+                self.ir.push_str(int_to_str(opt_r).as_ptr() as str)
+                self.ir.push_str(")\n")
+
+                let cmp_it = self.alloc_ssa()
+                self.ir.push_str("  %")
+                self.ir.push_str(int_to_str(cmp_it).as_ptr() as str)
+                self.ir.push_str(" = icmp ne i64 %")
+                self.ir.push_str(int_to_str(is_some_r).as_ptr() as str)
+                self.ir.push_str(", 0\n  br i1 %")
+                self.ir.push_str(int_to_str(cmp_it).as_ptr() as str)
+                self.ir.push_str(", label %for.body.")
+                self.ir.push_str(int_to_str(lbl_body_it).as_ptr() as str)
+                self.ir.push_str(", label %while.end.")
+                self.ir.push_str(int_to_str(lbl_end_it).as_ptr() as str)
+                self.ir.push_str("\nfor.body.")
+                self.ir.push_str(int_to_str(lbl_body_it).as_ptr() as str)
+                self.ir.push_str(":\n")
+
+                var raw_elem_ty = sp[stmt_id].type_name.as_ptr() as str
+                if str_len(raw_elem_ty) == 0usize && str_starts_with(next_ret_ty, "Option<") {
+                    let inner_args = self.parse_generic_type_args(next_ret_ty)
+                    if inner_args.len > 0usize {
+                        raw_elem_ty = inner_args.ptr[0usize].as_ptr() as str
+                    }
+                }
+                if str_len(raw_elem_ty) == 0usize {
+                    raw_elem_ty = self.find_var_type_in_stmts(stmt_id, vname)
+                }
+                let prev_scope_it = self.scope_var_names.len
+                self.scope_var_names.push(String.from_str(vname))
+                self.scope_var_types.push(String.from_str(raw_elem_ty))
+                self.scope_var_ir_names.push(String.from_str(vname))
+                let elem_ty_it = self.get_var_type(vname)
+
+                let raw_val_it = self.alloc_ssa()
+                self.ir.push_str("  %")
+                self.ir.push_str(int_to_str(raw_val_it).as_ptr() as str)
+                self.ir.push_str(" = call i64 @__rad_get_val(ptr %")
+                self.ir.push_str(int_to_str(opt_r).as_ptr() as str)
+                self.ir.push_str(")\n")
+
+                if str_eq(elem_ty_it, "ptr") {
+                    let pval = self.alloc_ssa()
+                    self.ir.push_str("  %")
+                    self.ir.push_str(int_to_str(pval).as_ptr() as str)
+                    self.ir.push_str(" = inttoptr i64 %")
+                    self.ir.push_str(int_to_str(raw_val_it).as_ptr() as str)
+                    self.ir.push_str(" to ptr\n  store ptr %")
+                    self.ir.push_str(int_to_str(pval).as_ptr() as str)
+                    self.ir.push_str(", ptr %")
+                    self.ir.push_str(vname)
+                    self.ir.push_str(".addr, align 8\n")
+                } else if str_eq(elem_ty_it, "double") {
+                    let fval = self.alloc_ssa()
+                    self.ir.push_str("  %")
+                    self.ir.push_str(int_to_str(fval).as_ptr() as str)
+                    self.ir.push_str(" = bitcast i64 %")
+                    self.ir.push_str(int_to_str(raw_val_it).as_ptr() as str)
+                    self.ir.push_str(" to double\n  store double %")
+                    self.ir.push_str(int_to_str(fval).as_ptr() as str)
+                    self.ir.push_str(", ptr %")
+                    self.ir.push_str(vname)
+                    self.ir.push_str(".addr, align 8\n")
+                } else {
+                    self.ir.push_str("  store i64 %")
+                    self.ir.push_str(int_to_str(raw_val_it).as_ptr() as str)
+                    self.ir.push_str(", ptr %")
+                    self.ir.push_str(vname)
+                    self.ir.push_str(".addr, align 8\n")
+                }
+
+                let prev_defers_it = self.active_defers.len
+                let prev_drops_it = self.active_drops_var.len
+                self.loop_drop_stack.push(prev_drops_it)
+                self.loop_defer_stack.push(prev_defers_it)
+                var bi_it = 0usize
+                var body_term_it = false
+                while bi_it < sp[stmt_id].body_stmts.len {
+                    let sid = sp[stmt_id].body_stmts.ptr[bi_it]
+                    if !body_term_it {
+                        self.emit_stmt(sid)
+                        if self.stmt_terminates(sid) { body_term_it = true }
+                    }
+                    bi_it = bi_it + 1usize
+                }
+                while self.scope_var_names.len > prev_scope_it {
+                    let _psn = self.scope_var_names.pop()
+                    let _pst = self.scope_var_types.pop()
+                    let _psi = self.scope_var_ir_names.pop()
+                }
+                if !body_term_it {
+                    self.emit_defers_from(prev_defers_it)
+                    self.emit_drops_from(prev_drops_it, "")
+                    self.ir.push_str("  br label %for.check.")
+                    self.ir.push_str(int_to_str(lbl_check_it).as_ptr() as str)
+                    self.ir.push_str("\n")
+                }
+                self.pop_drops_to(prev_drops_it)
+                while self.active_defers.len > prev_defers_it {
+                    let _pop_d = self.active_defers.pop()
+                }
+                self.ir.push_str("while.end.")
+                self.ir.push_str(int_to_str(lbl_end_it).as_ptr() as str)
+                self.ir.push_str(":\n")
+                let _plc = self.loop_cond_labels.pop()
+                let _ple = self.loop_end_labels.pop()
+                let _pln = self.loop_label_names.pop()
+                let _pld = self.loop_drop_stack.pop()
+                let _pldf = self.loop_defer_stack.pop()
+                return
+            }
         }
 
         let lbl_check = self.alloc_label()

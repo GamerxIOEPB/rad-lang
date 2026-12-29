@@ -2,6 +2,7 @@
 // rad — Rad Package Manager & Build Tool
 // Written in pure Rad, manages rad.toml projects, and orchestrates radc.
 // ==============================================================================
+import "rad-wasm";
 
 fn format_single_file(fpath: str, check_only: bool, stdout_mode: bool) -> i32 {
     let content = read_file_str(fpath)
@@ -105,6 +106,70 @@ fn cmd_fmt(argc: i32, argv: *raw *raw u8) -> i32 {
         fi = fi + 1usize
     }
     return any_diff
+}
+
+fn cmd_wasm(argc: i32, argv: *raw *raw u8) -> i32 {
+    if argc < 3 {
+        println("error: `rad wasm` requires a .wasm file: `rad wasm <file.wasm> [--fn name]`")
+        return 1
+    }
+    let wpath = argv[2] as str
+    var entry_fn = "_start"
+    var i = 3
+    while i < argc {
+        let arg = argv[i] as str
+        if str_eq(arg, "--fn") && i + 1 < argc {
+            entry_fn = argv[i + 1] as str
+            i += 2
+            continue
+        }
+        i += 1
+    }
+    let fd = syscall3(2i64, wpath as *raw u8, 0i64, 0i64)
+    if fd < 0i64 {
+        println("error: cannot open wasm file")
+        return 1
+    }
+    var bytes: Vec<u8> = Vec.new()
+    let chunk = malloc(4096usize) as *raw var u8
+    while true {
+        let n = syscall3(0i64, fd, chunk, 4096i64)
+        if n <= 0i64 { break }
+        for bi in 0usize..(n as usize) { bytes.push(chunk[bi]) }
+    }
+    free(chunk)
+    let _c = syscall1(3i64, fd)
+
+    match WasmModule.decode(bytes) {
+        Option.Some(m) => {
+            var vm = WasmVm.instantiate(m)
+            var wargs: Vec<String> = Vec.new()
+            wargs.push(String.from_str(wpath))
+            vm.set_args(wargs)
+            let res = vm.call(entry_fn, Vec.new())
+            let out = vm.get_stdout()
+            if out.len() > 0usize {
+                print(out.as_ptr() as str)
+            }
+            match res {
+                Option.Some(rv) => {
+                    if vm.has_exited { return vm.exit_code }
+                    if str_eq(entry_fn, "_start") { return 0 }
+                    println(f"[rad wasm] {entry_fn}() => {rv}")
+                    return 0
+                },
+                Option.None => {
+                    println(f"error: exported function '{entry_fn}' not found in {wpath}")
+                    return 1
+                },
+            }
+        },
+        Option.None => {
+            println("error: invalid WebAssembly binary")
+            return 1
+        },
+    }
+    return 0
 }
 
 fn cmd_audit() -> i32 {
@@ -438,6 +503,10 @@ fn main(argc: i32, argv: *raw *raw u8) -> i32 {
 
     if str_eq(cmd, "dap") {
         return run_dap_server(argv0)
+    }
+
+    if str_eq(cmd, "wasm") {
+        return cmd_wasm(argc, argv)
     }
 
     if str_eq(cmd, "watch") {

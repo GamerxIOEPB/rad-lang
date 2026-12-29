@@ -441,6 +441,9 @@ impl Parser {
             source_id: self.current_source_id,
             default_exprs: Vec.new(),
             fn_line: tok_l,
+            type_params: Vec.new(),
+            type_bounds: Vec.new(),
+            is_pub: true,
         })
 
         return self.add_expr(Expr {

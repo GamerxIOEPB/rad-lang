@@ -546,6 +546,18 @@ impl Codegen {
             while df_i < self.parser.functions.len {
                 if str_eq(self.parser.functions.ptr[df_i].fn_name.as_ptr() as str, callee_name) {
                     let fdef = self.parser.functions.ptr[df_i]
+                    if !fdef.is_pub && call_src_id == 0usize && fdef.source_id > 0usize && fdef.source_id < self.parser.source_files.len {
+                        let tgt_path = self.parser.source_files.ptr[fdef.source_id].file_path.as_ptr() as str
+                        if str_contains(tgt_path, "/lib/rad/") || str_starts_with(tgt_path, "lib/rad/") {
+                            if !str_starts_with(callee_name, "__rad_") && !str_contains(callee_name, "__") {
+                                var verr = String.new()
+                                verr.push_str("function '")
+                                verr.push_str(callee_name)
+                                verr.push_str("' is private in external module")
+                                self.parser.report_error_span_for_source(call_src_id, "E0034", verr.as_ptr() as str, ep_sub[callee_id].expr_line, ep_sub[callee_id].expr_col, str_len(callee_name) as i64)
+                            }
+                        }
+                    }
                     while call_args.len < fdef.default_exprs.len {
                         let def_e = fdef.default_exprs.ptr[call_args.len]
                         if def_e != 0usize {
@@ -554,6 +566,7 @@ impl Codegen {
                             break
                         }
                     }
+                    self.check_fn_generic_bounds(fdef, call_args, expr_id)
                     break
                 }
                 df_i = df_i + 1usize

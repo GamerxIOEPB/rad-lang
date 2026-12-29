@@ -1,0 +1,9 @@
+[package]
+name = "rad-table"
+version = "0.2.6"
+description = "Pure-Rad typed columnar DataFrame, hash-join, and aggregation engine"
+license = "MIT"
+authors = ["Rad Authors"]
+
+[lib]
+path = "src/lib.rad"

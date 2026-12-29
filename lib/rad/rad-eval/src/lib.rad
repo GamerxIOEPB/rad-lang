@@ -1,0 +1,228 @@
+// ==============================================================================
+// rad-eval — Pure-Rad Sandboxed Expression & Rule-Engine Evaluator
+// Recursive-descent parser/evaluator with variable bindings & fuel metering.
+// Zero external C dynamic dependencies.
+// ==============================================================================
+
+fn eval_str_len(s: str) -> usize {
+    let p = s as *raw u8
+    var i: usize = 0usize
+    while p[i] != 0u8 { i += 1usize }
+    return i
+}
+
+fn eval_str_eq(a: str, b: str) -> bool {
+    let pa = a as *raw u8
+    let pb = b as *raw u8
+    var i: usize = 0usize
+    while true {
+        if pa[i] != pb[i] { return false }
+        if pa[i] == 0u8 { return true }
+        i += 1usize
+    }
+    return false
+}
+
+pub struct EvalEnv {
+    pub var_names: Vec<String>,
+    pub var_vals: Vec<i64>,
+    pub fuel: usize,
+    pub ok: bool,
+}
+
+impl EvalEnv {
+    pub fn new(fuel_limit: usize) -> EvalEnv {
+        return EvalEnv { var_names: Vec.new(), var_vals: Vec.new(), fuel: fuel_limit, ok: true }
+    }
+
+    pub fn set_var(var self, name: str, val: i64) {
+        for i in 0usize..self.var_names.len {
+            if eval_str_eq(self.var_names.ptr[i].as_ptr() as str, name) {
+                self.var_vals.ptr[i] = val
+                return
+            }
+        }
+        self.var_names.push(String.from_str(name))
+        self.var_vals.push(val)
+    }
+
+    pub fn get_var(self, name: str) -> i64 {
+        for i in 0usize..self.var_names.len {
+            if eval_str_eq(self.var_names.ptr[i].as_ptr() as str, name) {
+                return self.var_vals.ptr[i]
+            }
+        }
+        return 0i64
+    }
+}
+
+struct EvalCursor {
+    src: *raw u8,
+    len: usize,
+    pos: usize,
+}
+
+impl EvalCursor {
+    fn skip_ws(var self) {
+        while self.pos < self.len && (self.src[self.pos] == 32u8 || self.src[self.pos] == 9u8 || self.src[self.pos] == 10u8) {
+            self.pos += 1usize
+        }
+    }
+
+    fn peek(var self) -> u8 {
+        self.skip_ws()
+        if self.pos >= self.len { return 0u8 }
+        return self.src[self.pos]
+    }
+}
+
+fn eval_burn_fuel(var env: EvalEnv) -> bool {
+    if env.fuel == 0usize {
+        env.ok = false
+        return false
+    }
+    env.fuel -= 1usize
+    return true
+}
+
+fn eval_primary(var cur: EvalCursor, var env: EvalEnv) -> i64 {
+    if !eval_burn_fuel(env) { return 0i64 }
+    let ch = cur.peek()
+    if ch == 40u8 { // '('
+        cur.pos += 1usize
+        let v = eval_or(cur, env)
+        if cur.peek() == 41u8 { cur.pos += 1usize }
+        return v
+    }
+    if ch == 45u8 { // unary '-'
+        cur.pos += 1usize
+        return -eval_primary(cur, env)
+    }
+    if ch == 33u8 { // unary '!'
+        cur.pos += 1usize
+        let v = eval_primary(cur, env)
+        return if v == 0i64 { 1i64 } else { 0i64 }
+    }
+    if ch >= 48u8 && ch <= 57u8 { // integer literal
+        var n: i64 = 0i64
+        while cur.pos < cur.len && cur.src[cur.pos] >= 48u8 && cur.src[cur.pos] <= 57u8 {
+            n = n * 10i64 + ((cur.src[cur.pos] - 48u8) as i64)
+            cur.pos += 1usize
+        }
+        return n
+    }
+    if (ch >= 65u8 && ch <= 90u8) || (ch >= 97u8 && ch <= 122u8) || ch == 95u8 {
+        var ident = String.new()
+        while cur.pos < cur.len {
+            let c = cur.src[cur.pos]
+            if (c >= 65u8 && c <= 90u8) || (c >= 97u8 && c <= 122u8) || (c >= 48u8 && c <= 57u8) || c == 95u8 {
+                ident.push_byte(c)
+                cur.pos += 1usize
+            } else {
+                break
+            }
+        }
+        ident.push_byte(0u8)
+        let id = ident.as_ptr() as str
+        if eval_str_eq(id, "true") { return 1i64 }
+        if eval_str_eq(id, "false") { return 0i64 }
+        return env.get_var(id)
+    }
+    env.ok = false
+    return 0i64
+}
+
+fn eval_mul(var cur: EvalCursor, var env: EvalEnv) -> i64 {
+    var lhs = eval_primary(cur, env)
+    while env.ok {
+        let ch = cur.peek()
+        if ch == 42u8 { cur.pos += 1usize; lhs = lhs * eval_primary(cur, env) }
+        else if ch == 47u8 {
+            cur.pos += 1usize
+            let rhs = eval_primary(cur, env)
+            if rhs == 0i64 { env.ok = false; return 0i64 }
+            lhs = lhs / rhs
+        } else if ch == 37u8 {
+            cur.pos += 1usize
+            let rhs = eval_primary(cur, env)
+            if rhs == 0i64 { env.ok = false; return 0i64 }
+            lhs = lhs % rhs
+        } else { break }
+    }
+    return lhs
+}
+
+fn eval_add(var cur: EvalCursor, var env: EvalEnv) -> i64 {
+    var lhs = eval_mul(cur, env)
+    while env.ok {
+        let ch = cur.peek()
+        if ch == 43u8 { cur.pos += 1usize; lhs = lhs + eval_mul(cur, env) }
+        else if ch == 45u8 { cur.pos += 1usize; lhs = lhs - eval_mul(cur, env) }
+        else { break }
+    }
+    return lhs
+}
+
+fn eval_cmp(var cur: EvalCursor, var env: EvalEnv) -> i64 {
+    var lhs = eval_add(cur, env)
+    while env.ok {
+        let ch = cur.peek()
+        if ch == 61u8 && cur.pos + 1usize < cur.len && cur.src[cur.pos + 1usize] == 61u8 {
+            cur.pos += 2usize
+            let rhs = eval_add(cur, env)
+            lhs = if lhs == rhs { 1i64 } else { 0i64 }
+        } else if ch == 33u8 && cur.pos + 1usize < cur.len && cur.src[cur.pos + 1usize] == 61u8 {
+            cur.pos += 2usize
+            let rhs = eval_add(cur, env)
+            lhs = if lhs != rhs { 1i64 } else { 0i64 }
+        } else if ch == 60u8 {
+            cur.pos += 1usize
+            if cur.pos < cur.len && cur.src[cur.pos] == 61u8 {
+                cur.pos += 1usize; let rhs = eval_add(cur, env); lhs = if lhs <= rhs { 1i64 } else { 0i64 }
+            } else {
+                let rhs = eval_add(cur, env); lhs = if lhs < rhs { 1i64 } else { 0i64 }
+            }
+        } else if ch == 62u8 {
+            cur.pos += 1usize
+            if cur.pos < cur.len && cur.src[cur.pos] == 61u8 {
+                cur.pos += 1usize; let rhs = eval_add(cur, env); lhs = if lhs >= rhs { 1i64 } else { 0i64 }
+            } else {
+                let rhs = eval_add(cur, env); lhs = if lhs > rhs { 1i64 } else { 0i64 }
+            }
+        } else { break }
+    }
+    return lhs
+}
+
+fn eval_and(var cur: EvalCursor, var env: EvalEnv) -> i64 {
+    var lhs = eval_cmp(cur, env)
+    while env.ok {
+        let ch = cur.peek()
+        if ch == 38u8 && cur.pos + 1usize < cur.len && cur.src[cur.pos + 1usize] == 38u8 {
+            cur.pos += 2usize
+            let rhs = eval_cmp(cur, env)
+            lhs = if lhs != 0i64 && rhs != 0i64 { 1i64 } else { 0i64 }
+        } else { break }
+    }
+    return lhs
+}
+
+fn eval_or(var cur: EvalCursor, var env: EvalEnv) -> i64 {
+    var lhs = eval_and(cur, env)
+    while env.ok {
+        let ch = cur.peek()
+        if ch == 124u8 && cur.pos + 1usize < cur.len && cur.src[cur.pos + 1usize] == 124u8 {
+            cur.pos += 2usize
+            let rhs = eval_and(cur, env)
+            lhs = if lhs != 0i64 || rhs != 0i64 { 1i64 } else { 0i64 }
+        } else { break }
+    }
+    return lhs
+}
+
+pub fn eval_expr_i64(expr: str, var env: EvalEnv) -> Option<i64> {
+    var cur = EvalCursor { src: expr as *raw u8, len: eval_str_len(expr), pos: 0usize }
+    let res = eval_or(cur, env)
+    if !env.ok { return Option.None }
+    return Option.Some(res)
+}

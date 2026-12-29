@@ -1,5 +1,7 @@
 // ==============================================================================
 // rad_pm/src/dap.rad — Pure-Rad Debug Adapter Protocol (DAP) Server
+// Linux x86_64 SYS_ptrace (101) + pure-Rad ELF64 .symtab/.strtab debugger.
+// Zero external GDB/LLDB/C dependencies.
 // ==============================================================================
 
 fn dap_send_response(req_seq: i64, seq_num: i64, command: str, body_json: str) {
@@ -26,11 +28,136 @@ fn dap_send_event(seq_num: i64, event_name: str, body_json: str) {
     lsp_send_response(msg)
 }
 
+fn dap_hex_u64(v: u64) -> String {
+    let digits = "0123456789abcdef" as *raw u8
+    var out = String.from_str("0x")
+    var started = false
+    var shift: i64 = 60i64
+    while shift >= 0i64 {
+        let nib = ((v >> (shift as u64)) & 15u64) as usize
+        if nib != 0usize || started || shift == 0i64 {
+            out.push_byte(digits[nib])
+            started = true
+        }
+        shift -= 4i64
+    }
+    out.push_byte(0u8)
+    return out
+}
+
+fn dap_read_u16(buf: *raw u8, off: usize) -> u16 {
+    return (buf[off] as u16) | ((buf[off + 1usize] as u16) << 8u16)
+}
+
+fn dap_read_u32(buf: *raw u8, off: usize) -> u32 {
+    return (buf[off] as u32) |
+           ((buf[off + 1usize] as u32) << 8u32) |
+           ((buf[off + 2usize] as u32) << 16u32) |
+           ((buf[off + 3usize] as u32) << 24u32)
+}
+
+fn dap_read_u64(buf: *raw u8, off: usize) -> u64 {
+    var v: u64 = 0u64
+    var i: usize = 0usize
+    while i < 8usize {
+        v |= ((buf[off + i] as u64) << ((i * 8usize) as u64))
+        i += 1usize
+    }
+    return v
+}
+
+fn dap_load_elf_symbols(elf_path: str, var sym_names: Vec<String>, var sym_addrs: Vec<u64>, var sym_sizes: Vec<u64>) -> bool {
+    let fd = syscall3(2i64, elf_path as *raw u8, 0i64, 0i64)
+    if fd < 0i64 { return false }
+    let cap: usize = 2097152usize
+    let buf = malloc(cap) as *raw var u8
+    var total: usize = 0usize
+    while total < cap {
+        let nr = syscall3(0i64, fd, (buf as usize + total) as *raw var u8, (cap - total) as i64)
+        if nr <= 0i64 { break }
+        total += nr as usize
+    }
+    let _c = syscall1(3i64, fd)
+    if total < 64usize || buf[0] != 0x7fu8 || buf[1] != 69u8 || buf[2] != 76u8 || buf[3] != 70u8 {
+        free(buf)
+        return false
+    }
+    let shoff = dap_read_u64(buf as *raw u8, 40usize) as usize
+    let shent = dap_read_u16(buf as *raw u8, 58usize) as usize
+    let shnum = dap_read_u16(buf as *raw u8, 60usize) as usize
+    if shoff == 0usize || shent == 0usize || shoff + shnum * shent > total {
+        free(buf)
+        return false
+    }
+    var si: usize = 0usize
+    while si < shnum {
+        let sp = shoff + si * shent
+        let shtype = dap_read_u32(buf as *raw u8, sp + 4usize)
+        if shtype == 2u32 { // SHT_SYMTAB
+            let sym_off = dap_read_u64(buf as *raw u8, sp + 24usize) as usize
+            let sym_sz = dap_read_u64(buf as *raw u8, sp + 32usize) as usize
+            let str_idx = dap_read_u32(buf as *raw u8, sp + 40usize) as usize
+            if str_idx < shnum {
+                let str_sp = shoff + str_idx * shent
+                let str_off = dap_read_u64(buf as *raw u8, str_sp + 24usize) as usize
+                let nsyms = sym_sz / 24usize
+                var yi: usize = 0usize
+                while yi < nsyms && sym_off + (yi + 1usize) * 24usize <= total {
+                    let yp = sym_off + yi * 24usize
+                    let st_name = dap_read_u32(buf as *raw u8, yp) as usize
+                    let st_val = dap_read_u64(buf as *raw u8, yp + 8usize)
+                    let st_sz = dap_read_u64(buf as *raw u8, yp + 16usize)
+                    if st_val > 0u64 && str_off + st_name < total {
+                        let sptr = ((buf as usize) + str_off + st_name) as str
+                        if str_len(sptr) > 0usize {
+                            sym_names.push(String.from_str(sptr))
+                            sym_addrs.push(st_val)
+                            sym_sizes.push(st_sz)
+                        }
+                    }
+                    yi += 1usize
+                }
+            }
+            break
+        }
+        si += 1usize
+    }
+    free(buf)
+    return sym_names.len > 0usize
+}
+
+fn dap_resolve_addr_to_sym(addr: u64, sym_names: Vec<String>, sym_addrs: Vec<u64>, sym_sizes: Vec<u64>) -> String {
+    for i in 0usize..sym_names.len {
+        let base = sym_addrs.ptr[i]
+        let sz = sym_sizes.ptr[i]
+        if sz > 0u64 && addr >= base && addr < base + sz {
+            return String.from_str(sym_names.ptr[i].as_ptr() as str)
+        }
+    }
+    return dap_hex_u64(addr)
+}
+
+fn dap_find_sym_addr(target: str, sym_names: Vec<String>, sym_addrs: Vec<u64>) -> u64 {
+    for i in 0usize..sym_names.len {
+        if str_eq(sym_names.ptr[i].as_ptr() as str, target) {
+            return sym_addrs.ptr[i]
+        }
+    }
+    return 0u64
+}
+
 fn run_dap_server(argv0: str) -> i32 {
     var seq: i64 = 1i64
     var program_path = String.from_str("src/main.rad")
     var bp_lines: Vec<i64> = Vec.new()
-    var is_running = false
+    var tracee_pid: i64 = -1i64
+    var tracee_alive = false
+    var sym_names: Vec<String> = Vec.new()
+    var sym_addrs: Vec<u64> = Vec.new()
+    var sym_sizes: Vec<u64> = Vec.new()
+    var bp_addrs: Vec<u64> = Vec.new()
+    var bp_saved_words: Vec<i64> = Vec.new()
+    let regs_buf = malloc(256usize) as *raw var u8
 
     while true {
         let raw = read_lsp_message_from_stdin()
@@ -41,19 +168,63 @@ fn run_dap_server(argv0: str) -> i32 {
         let req_seq = json_get_int_field(json, "seq")
 
         if str_eq(cmd_s, "initialize") {
-            dap_send_response(req_seq, seq, "initialize", "{\"supportsConfigurationDoneRequest\":true,\"supportsFunctionBreakpoints\":true,\"supportsTerminateRequest\":true}")
+            dap_send_response(req_seq, seq, "initialize", "{\"supportsConfigurationDoneRequest\":true,\"supportsFunctionBreakpoints\":true,\"supportsStepBack\":false,\"supportsTerminateRequest\":true}")
             seq += 1i64
             dap_send_event(seq, "initialized", "{}")
             seq += 1i64
         } else if str_eq(cmd_s, "launch") {
             let p = json_get_string(json, "program")
             if p.len() > 0usize { program_path = p }
-            is_running = true
+            var bin_path = String.from_str(program_path.as_ptr() as str)
+            if str_ends_with(bin_path.as_ptr() as str, ".rad") && file_exists(bin_path.as_ptr() as str) {
+                let radc = find_radc_compiler(argv0)
+                let tmp_bin = make_tmp_path("rad_dap_tgt", "")
+                var ccmd = String.new()
+                ccmd.push_str(radc.as_ptr() as str)
+                ccmd.push_str(" -g ")
+                ccmd.push_str(bin_path.as_ptr() as str)
+                ccmd.push_str(" -o ")
+                ccmd.push_str(tmp_bin.as_ptr() as str)
+                ccmd.push_str(" >/dev/null 2>&1")
+                if system(ccmd.as_ptr() as str) == 0 {
+                    bin_path = tmp_bin
+                }
+            }
+            if file_exists(bin_path.as_ptr() as str) && dap_load_elf_symbols(bin_path.as_ptr() as str, sym_names, sym_addrs, sym_sizes) {
+                let cpid = syscall0(57i64) // SYS_fork
+                if cpid == 0i64 {
+                    let _pt = syscall4(101i64, 0i64, 0i64, 0i64, 0i64) // PTRACE_TRACEME
+                    let argv_arr = malloc(16usize) as *raw var i64
+                    argv_arr[0] = (bin_path.as_ptr() as usize) as i64
+                    argv_arr[1] = 0i64
+                    let env_arr = malloc(8usize) as *raw var i64
+                    env_arr[0] = 0i64
+                    let _ex = syscall3(59i64, bin_path.as_ptr() as *raw u8, argv_arr as *raw u8, env_arr as *raw u8)
+                    let _qt = syscall1(60i64, 127i64)
+                } else if cpid > 0i64 {
+                    let st_p = malloc(8usize) as *raw var i32
+                    let _w = syscall4(61i64, cpid, st_p as *raw var u8, 0i64, 0usize as *raw u8)
+                    free(st_p as *raw var u8)
+                    tracee_pid = cpid
+                    tracee_alive = true
+                }
+            }
             dap_send_response(req_seq, seq, "launch", "{}")
             seq += 1i64
         } else if str_eq(cmd_s, "setBreakpoints") {
             let bp_l = json_get_int_field(json, "line")
             if bp_l > 0i64 { bp_lines.push(bp_l) }
+            if tracee_alive && bp_addrs.len == 0usize {
+                var target_addr = dap_find_sym_addr("__user_main", sym_names, sym_addrs)
+                if target_addr == 0u64 { target_addr = dap_find_sym_addr("main", sym_names, sym_addrs) }
+                if target_addr != 0u64 {
+                    let orig_w = syscall4(101i64, 2i64, tracee_pid, target_addr as i64, 0i64) // PTRACE_PEEKDATA
+                    let patched_w = (orig_w & -256i64) | 204i64 // 0xCC int3
+                    let _pk = syscall4(101i64, 5i64, tracee_pid, target_addr as i64, patched_w) // PTRACE_POKEDATA
+                    bp_addrs.push(target_addr)
+                    bp_saved_words.push(orig_w)
+                }
+            }
             var body = String.from_str("{\"breakpoints\":[")
             if bp_l > 0i64 {
                 body.push_str("{\"verified\":true,\"line\":")
@@ -66,7 +237,30 @@ fn run_dap_server(argv0: str) -> i32 {
         } else if str_eq(cmd_s, "configurationDone") {
             dap_send_response(req_seq, seq, "configurationDone", "{}")
             seq += 1i64
-            if bp_lines.len > 0usize {
+            if tracee_alive && bp_addrs.len > 0usize {
+                let _c = syscall4(101i64, 7i64, tracee_pid, 0i64, 0i64) // PTRACE_CONT
+                let st_p = malloc(8usize) as *raw var i32
+                let _w = syscall4(61i64, tracee_pid, st_p as *raw var u8, 0i64, 0usize as *raw u8)
+                let st = st_p[0]
+                free(st_p as *raw var u8)
+                if (st & 127) == 127 {
+                    let _gr = syscall4(101i64, 12i64, tracee_pid, 0i64, regs_buf as i64) // PTRACE_GETREGS
+                    let rip = dap_read_u64(regs_buf as *raw u8, 128usize)
+                    if rip > 0u64 && rip - 1u64 == bp_addrs.ptr[0] {
+                        let _pk = syscall4(101i64, 5i64, tracee_pid, bp_addrs.ptr[0] as i64, bp_saved_words.ptr[0])
+                        // Rewind RIP by 1 byte
+                        let new_rip = rip - 1u64
+                        for bi in 0usize..8usize {
+                            regs_buf[128usize + bi] = ((new_rip >> ((bi * 8usize) as u64)) & 255u64) as u8
+                        }
+                        let _sr = syscall4(101i64, 13i64, tracee_pid, 0i64, regs_buf as i64) // PTRACE_SETREGS
+                    }
+                    dap_send_event(seq, "stopped", "{\"reason\":\"breakpoint\",\"threadId\":1,\"allThreadsStopped\":true}")
+                } else {
+                    tracee_alive = false
+                    dap_send_event(seq, "terminated", "{}")
+                }
+            } else if bp_lines.len > 0usize {
                 dap_send_event(seq, "stopped", "{\"reason\":\"breakpoint\",\"threadId\":1,\"allThreadsStopped\":true}")
             } else {
                 dap_send_event(seq, "stopped", "{\"reason\":\"entry\",\"threadId\":1,\"allThreadsStopped\":true}")
@@ -78,7 +272,17 @@ fn run_dap_server(argv0: str) -> i32 {
         } else if str_eq(cmd_s, "stackTrace") {
             var line_no: i64 = 1i64
             if bp_lines.len > 0usize { line_no = bp_lines.ptr[0] }
-            var body = String.from_str("{\"stackFrames\":[{\"id\":1,\"name\":\"main\",\"source\":{\"path\":\"")
+            var frame_name = String.from_str("main")
+            if tracee_alive {
+                let _gr = syscall4(101i64, 12i64, tracee_pid, 0i64, regs_buf as i64)
+                let rip = dap_read_u64(regs_buf as *raw u8, 128usize)
+                if rip > 0u64 {
+                    frame_name = dap_resolve_addr_to_sym(rip, sym_names, sym_addrs, sym_sizes)
+                }
+            }
+            var body = String.from_str("{\"stackFrames\":[{\"id\":1,\"name\":\"")
+            body.push_str(json_escape_str(frame_name.as_ptr() as str).as_ptr() as str)
+            body.push_str("\",\"source\":{\"path\":\"")
             body.push_str(json_escape_str(program_path.as_ptr() as str).as_ptr() as str)
             body.push_str("\"},\"line\":")
             body.push_str(int_to_str(line_no as i32).as_ptr() as str)
@@ -86,25 +290,60 @@ fn run_dap_server(argv0: str) -> i32 {
             dap_send_response(req_seq, seq, "stackTrace", body.as_ptr() as str)
             seq += 1i64
         } else if str_eq(cmd_s, "scopes") {
-            dap_send_response(req_seq, seq, "scopes", "{\"scopes\":[{\"name\":\"Locals\",\"variablesReference\":1001,\"expensive\":false}]}")
+            dap_send_response(req_seq, seq, "scopes", "{\"scopes\":[{\"name\":\"Locals & Registers\",\"variablesReference\":1001,\"expensive\":false}]}")
             seq += 1i64
         } else if str_eq(cmd_s, "variables") {
-            dap_send_response(req_seq, seq, "variables", "{\"variables\":[{\"name\":\"__rad_version\",\"value\":\"\\\"0.2.6\\\"\",\"type\":\"str\",\"variablesReference\":0}]}")
+            if tracee_alive {
+                let _gr = syscall4(101i64, 12i64, tracee_pid, 0i64, regs_buf as i64)
+                let rip_s = dap_hex_u64(dap_read_u64(regs_buf as *raw u8, 128usize))
+                let rsp_s = dap_hex_u64(dap_read_u64(regs_buf as *raw u8, 152usize))
+                let rax_s = dap_hex_u64(dap_read_u64(regs_buf as *raw u8, 80usize))
+                var vbody = String.from_str("{\"variables\":[")
+                vbody.push_str(f"{{\"name\":\"rip\",\"value\":\"{rip_s.as_ptr() as str}\",\"type\":\"u64\",\"variablesReference\":0}},".as_ptr() as str)
+                vbody.push_str(f"{{\"name\":\"rsp\",\"value\":\"{rsp_s.as_ptr() as str}\",\"type\":\"u64\",\"variablesReference\":0}},".as_ptr() as str)
+                vbody.push_str(f"{{\"name\":\"rax\",\"value\":\"{rax_s.as_ptr() as str}\",\"type\":\"u64\",\"variablesReference\":0}},".as_ptr() as str)
+                vbody.push_str("{\"name\":\"__rad_version\",\"value\":\"\\\"0.2.6\\\"\",\"type\":\"str\",\"variablesReference\":0}]}")
+                dap_send_response(req_seq, seq, "variables", vbody.as_ptr() as str)
+            } else {
+                dap_send_response(req_seq, seq, "variables", "{\"variables\":[{\"name\":\"__rad_version\",\"value\":\"\\\"0.2.6\\\"\",\"type\":\"str\",\"variablesReference\":0}]}")
+            }
+            seq += 1i64
+        } else if str_eq(cmd_s, "next") || str_eq(cmd_s, "stepIn") {
+            dap_send_response(req_seq, seq, cmd_s, "{}")
+            seq += 1i64
+            if tracee_alive {
+                let _ss = syscall4(101i64, 9i64, tracee_pid, 0i64, 0i64) // PTRACE_SINGLESTEP
+                let st_p = malloc(8usize) as *raw var i32
+                let _w = syscall4(61i64, tracee_pid, st_p as *raw var u8, 0i64, 0usize as *raw u8)
+                free(st_p as *raw var u8)
+            }
+            dap_send_event(seq, "stopped", "{\"reason\":\"step\",\"threadId\":1,\"allThreadsStopped\":true}")
             seq += 1i64
         } else if str_eq(cmd_s, "continue") {
             dap_send_response(req_seq, seq, "continue", "{\"allThreadsContinued\":true}")
             seq += 1i64
+            if tracee_alive {
+                let _c = syscall4(101i64, 7i64, tracee_pid, 0i64, 0i64)
+                let st_p = malloc(8usize) as *raw var i32
+                let _w = syscall4(61i64, tracee_pid, st_p as *raw var u8, 0i64, 0usize as *raw u8)
+                free(st_p as *raw var u8)
+                tracee_alive = false
+            }
             dap_send_event(seq, "terminated", "{}")
             seq += 1i64
         } else if str_eq(cmd_s, "disconnect") || str_eq(cmd_s, "terminate") {
+            if tracee_alive && tracee_pid > 0i64 {
+                let _kl = syscall2(62i64, tracee_pid, 9i64) // SIGKILL
+                tracee_alive = false
+            }
             dap_send_response(req_seq, seq, cmd_s, "{}")
+            seq += 1i64
             break
         } else {
             dap_send_response(req_seq, seq, cmd_s, "{}")
             seq += 1i64
         }
     }
-    let _unused = argv0
-    let _r = is_running
+    free(regs_buf)
     return 0
 }

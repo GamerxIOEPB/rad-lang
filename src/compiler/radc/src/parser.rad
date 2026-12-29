@@ -31,6 +31,7 @@ struct Parser {
     test_mode: bool,
     cur_is_test: bool,
     cur_is_async: bool,
+    cur_is_pub: bool,
     extra_stmts: Vec<usize>,
     tup_tmp_counter: i64,
     lambda_counter: i64,
