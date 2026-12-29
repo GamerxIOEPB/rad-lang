@@ -130,14 +130,11 @@ sysroot:
 	@bash scripts/fetch_sysroot.sh
 
 sync-docs:
-	@echo "==> Synchronizing docs/docs/*.md to skills references..."
+	@echo "==> Synchronizing docs/docs/*.md to legacy skill references and docs portal..."
 	@mkdir -p extensions/skills/rad/references
 	@cp -f docs/docs/*.md extensions/skills/rad/references/
-	@if [ -d "$(HOME)/.gemini/antigravity-cli/skills/rad/references" ]; then \
-		cp -f docs/docs/*.md "$(HOME)/.gemini/antigravity-cli/skills/rad/references/"; \
-	fi
 	@python3 -c "import os, json; d='docs/docs'; fs=sorted([f for f in os.listdir(d) if f.endswith('.md')]); data={f: open(os.path.join(d, f)).read() for f in fs}; open('docs/docs-data.js', 'w').write('window.RAD_DOCS = ' + json.dumps(data, indent=2) + ';\n')"
-	@echo "  [✓] Documentation synchronized across portal and skills."
+	@echo "  [✓] Documentation synchronized across portal and legacy skill references."
 
 install: all
 	@echo "==> Installing Rad toolchain to $(PREFIX)..."

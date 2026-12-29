@@ -1,5 +1,5 @@
-// Compile & run with: radc --test skills/rad/examples/testing.rad -o /tmp/rad_test_ex && /tmp/rad_test_ex
-// In a package with rad.toml, run: rad test
+// Run in a package with rad.toml using: rad test
+// Note: radc --test keeps fn main() as the entry point instead of generating a test harness.
 fn double(n: i64) -> i64 { n * 2i64 }
 
 #[test]
