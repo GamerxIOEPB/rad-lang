@@ -1641,7 +1641,8 @@ fn lsp_is_type_token(w: str) -> bool {
     return str_eq(w, "i64") || str_eq(w, "i32") || str_eq(w, "u64") || str_eq(w, "u32") || str_eq(w, "u8") || str_eq(w, "usize") || str_eq(w, "isize") || str_eq(w, "f64") || str_eq(w, "f32") || str_eq(w, "bool") || str_eq(w, "str")
 }
 
-fn handle_semantic_tokens_full(id: i64, text: str) {
+// split_source_lines takes String by value; keep the same type here to preserve its ABI.
+fn handle_semantic_tokens_full(id: i64, text: String) {
     let lines = split_source_lines(text)
     var out = String.from_str("{\"data\":[")
     var prev_l: i32 = 0
@@ -1727,7 +1728,8 @@ fn handle_semantic_tokens_full(id: i64, text: str) {
     lsp_send_result(id, out.as_ptr() as str)
 }
 
-fn handle_inlay_hint(id: i64, text: str) {
+// split_source_lines takes String by value; keep the same type here to preserve its ABI.
+fn handle_inlay_hint(id: i64, text: String) {
     let lines = split_source_lines(text)
     var out = String.from_str("[")
     var count = 0
