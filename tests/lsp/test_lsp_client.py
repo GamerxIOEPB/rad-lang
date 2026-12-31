@@ -105,6 +105,36 @@ def main():
         assert len(diags) == 0, f"Expected 0 diagnostics for valid code, got: {diags}"
         print("    [✓] `textDocument/publishDiagnostics` emitted 0 diagnostics for clean code")
 
+        # 3a. Test full semantic tokens (regression: String/str ABI mismatch)
+        send_rpc(proc, {
+            "jsonrpc": "2.0",
+            "id": 15,
+            "method": "textDocument/semanticTokens/full",
+            "params": {"textDocument": {"uri": "file:///workspace/test.rad"}}
+        })
+        semantic_resp = read_rpc(proc)
+        assert semantic_resp.get("id") == 15
+        semantic_data = semantic_resp.get("result", {}).get("data", [])
+        assert len(semantic_data) > 0 and len(semantic_data) % 5 == 0, (
+            f"Expected encoded semantic tokens, got: {semantic_resp}"
+        )
+        print("    [✓] `textDocument/semanticTokens/full` returned encoded tokens")
+
+        # 3b. Test inlay hints (same String/str ABI regression class)
+        send_rpc(proc, {
+            "jsonrpc": "2.0",
+            "id": 16,
+            "method": "textDocument/inlayHint",
+            "params": {"textDocument": {"uri": "file:///workspace/test.rad"}}
+        })
+        inlay_resp = read_rpc(proc)
+        assert inlay_resp.get("id") == 16
+        inlay_hints = inlay_resp.get("result", [])
+        assert any(hint.get("label") == ": str" for hint in inlay_hints), (
+            f"Expected inferred string type hint, got: {inlay_resp}"
+        )
+        print("    [✓] `textDocument/inlayHint` returned inferred type hints")
+
         # 4. Test `textDocument/hover`
         print("==> [4/7] Testing `textDocument/hover`...")
         send_rpc(proc, {
